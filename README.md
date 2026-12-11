@@ -4,6 +4,8 @@ LandsFall 専用のブラウザ設定アプリです。デスクトップ版 Chr
 
 [Harbour を開く](https://chalan-175.github.io/LandsFall-Harbour/)
 
+[開発に参加する](CONTRIBUTING.md)
+
 ## ローカル開発
 
 Node.js 24 を使用します。
