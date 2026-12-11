@@ -30,6 +30,7 @@ import HostBaseLayerPanel from "./HostBaseLayerPanel";
 import DeveloperPanel from "./DeveloperPanel";
 import TrackpadActivationPanel from "./TrackpadActivationPanel";
 import { useHarbourNavigation } from "./useHarbourNavigation";
+import landsfallLogo from "./assets/landsfall-logo.webp";
 import { finishTrialBeforeNavigation } from "./navigation";
 import { decodeKeyTrialEvent, decodeKeyTrialReply, encodeHidSuppressionRequest, encodeKeyTrialRequest, HARBOUR_SUBSYSTEM,
   KEY_TRIAL_PROTOCOL_VERSION } from "./keyTrialProtocol";
@@ -97,9 +98,10 @@ function rpcUnavailable(cause: unknown): boolean {
 function BrandLockup() {
   return (
     <span className="brand-lockup">
-      <span className="logo-crop">
+      <picture className="logo-crop">
+        <source srcSet={landsfallLogo} type="image/webp" />
         <img src={`${import.meta.env.BASE_URL}landsfall-logo.png`} alt="LandsFall" />
-      </span>
+      </picture>
       <span className="harbour-word">HARBOUR<span className="harbour-rule" /></span>
     </span>
   );
