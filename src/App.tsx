@@ -36,6 +36,8 @@ import { decodeKeyTrialEvent, decodeKeyTrialReply, encodeHidSuppressionRequest, 
   KEY_TRIAL_PROTOCOL_VERSION } from "./keyTrialProtocol";
 import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
+import WirelessConnect from "./WirelessConnect";
+import { connectWireless, isWirelessLabel, WIRELESS_NO_REPLY } from "./wirelessTransport";
 
 type Session = {
   close: () => Promise<void>;
@@ -620,13 +622,13 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     if (studioUnlocked && session && keymap.status !== "ready") void loadKeymap(session, true);
   }, [studioUnlocked]);
 
-  const connect = async () => {
+  const connect = async (open = connectSerial) => {
     if (isLoading || isClosing || closeFailed || connection.current) return;
     setError(null);
     setIsLoading(true);
     try {
       if (closingPromise.current) await closingPromise.current;
-      const transport = await connectSerial();
+      const transport = await open();
       const controller = new AbortController();
       const rpc = create_rpc_connection(transport, { signal: controller.signal });
       const queued = createStudioRpcCall(rpc, (description) => {
@@ -650,7 +652,11 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       };
       connection.current = session;
       setStudioUnlocked(null);
-      const response = await session.call({ core: { getDeviceInfo: true } }, 5000, "デバイス情報取得");
+      const response = await session.call({ core: { getDeviceInfo: true } }, 5000, "デバイス情報取得")
+        .catch((cause) => {
+          // A wireless link stays silent unless it is the keyboard's active output.
+          throw cause instanceof StudioRpcTimeoutError && isWirelessLabel(transport.label) ? new Error(WIRELESS_NO_REPLY) : cause;
+        });
       if (connection.current !== session) return;
       const name = response.core?.getDeviceInfo?.name;
       if (!name) throw new Error("ZMK Studio のデバイス情報を取得できませんでした。");
@@ -1066,6 +1072,8 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         <p>USBケーブルでLandsFallのセントラル側を接続してください</p>
         <button className="primary-button connect-button" type="button" disabled={!serialAvailable || isLoading || isClosing || closeFailed}
           onClick={() => void connect()}>{isClosing ? "接続を終了中…" : isLoading ? "接続中…" : "USB で接続"}</button>
+        <WirelessConnect disabled={isLoading || isClosing || closeFailed} busy={isLoading}
+          onConnect={() => void connect(connectWireless)} />
       </main>}
       {deviceName && studioUnlocked === false && <StudioUnlockGuide />}
       {deviceName && studioUnlocked === null && <main className="connection-gate" role="status">Studio のロック状態を確認しています。</main>}
