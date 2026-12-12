@@ -9,6 +9,7 @@ import { decodeTrackpadReply, defaultTrackpadSettings, encodeTrackpadRequest,
   validateTrackpadSettings, trackpadProfileLabel } from "./trackpadSettingsProtocol";
 import type { TrackpadCapabilities, TrackpadSettings, TrackpadSnapshot } from "./trackpadSettingsProtocol";
 import { StudioRpcTimeoutError } from "./studioRpc";
+import TrackpadFileTools from "./TrackpadFileTools";
 import type { StudioRpcCall } from "./studioRpc";
 
 type Props = { callRpc: StudioRpcCall | null; studioUnlocked: boolean | null; active?: boolean };
@@ -270,6 +271,8 @@ export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active 
               onClick={() => { setDraft({ ...snapshot.runtimeSettings }); setOperationMessage("実際に適用中の値をフォームにコピーしました。"); }}>
               使用中の値をコピー
             </button>
+            <TrackpadFileTools draft={draft} profileLabel={trackpadProfileLabel(profileId)} disabled={!formWritable}
+              makeDefault={defaultTrackpadSettings} replace={(next) => { setDraft(next); setOperationMessage(null); }} />
           </div>
           <p className="keymap-help">BT1はファームウェアのスロット0、BT2はスロット1に対応します。未接続のスロットにも保存でき、スロットの再ペアリング後も設定を保持します。</p>
           <div className="settings-device-state" aria-label="デバイス設定状態">

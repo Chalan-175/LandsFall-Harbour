@@ -37,6 +37,8 @@ import { decodeKeyTrialEvent, decodeKeyTrialReply, encodeHidSuppressionRequest, 
 import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
 import { buildKeymapFile, downloadKeymapFile, keymapImportSummary, pickKeymapFile, planKeymapImport } from "./keymapFile";
+import SettingsBackupButton from "./SettingsBackupButton";
+import { keymapFromBackup } from "./settingsBackup";
 
 type Session = {
   close: () => Promise<void>;
@@ -953,7 +955,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         setKeymapFileMessage("読み込み中に状態が変わったため中止しました。もう一度お試しください。");
         return;
       }
-      const plan = planKeymapImport(file, keymap.data, behaviorDetails, behaviorNames,
+      const plan = planKeymapImport(keymapFromBackup(file), keymap.data, behaviorDetails, behaviorNames,
         { parameters, validBinding, equalBinding });
       setEditorMessage(null);
       setApplyFailed(false);
@@ -1126,6 +1128,9 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
             <a href={target} aria-current={(target === "#/keymap" ? route === "#/keymap" || route === "#/keyboard/default-layer" : target === "#/trackpad/feel" ? route.startsWith("#/trackpad/") : target === "#/setup/keys" ? route.startsWith("#/setup/") : route === target) ? "page" : undefined}
               onClick={(event) => { event.preventDefault(); navigate(target); }}><MaterialIcon name={icon} className="nav-icon" /><span>{label}</span>{target === "#/setup/keys" && atiError && <span className="ati-badge" role="img" aria-label="トラックパッドセンサーエラーあり"><MaterialIcon name="warning" /></span>}</a>
           </div>)}
+          <SettingsBackupButton callRpc={deviceName ? connection.current?.call ?? null : null} device={deviceName}
+            keymap={() => keymap.status !== "ready" ? { file: null, note: "読み込まれていません。" }
+              : { file: buildKeymapFile(keymap.data, behaviorDetails, behaviorNames, deviceName), note: null }} />
           <p className="nav-caption">LANDSFALL HARBOUR<br />EARLY ACCESS · 0.1</p>
         </nav>
         <main ref={workspace} className="workspace" aria-busy={navigating} inert={menuOpen}>

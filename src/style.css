@@ -437,6 +437,8 @@ button.binding[aria-pressed="true"], button.physical-key[aria-pressed="true"] { 
 .exit-settings:hover .exit-settings-label, .exit-settings:focus-visible .exit-settings-label { max-width: 12em; opacity: 1; margin-right: 8px; }
 .workspace-heading { padding-right: 64px; }
 .connect-button { width: auto; min-width: 150px; justify-content: center; margin-top: 24px; }
+.settings-backup { margin: 14px 8px 0; }
+.settings-backup .keymap-help { margin: 6px 0 0; font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { .exit-settings-label { transition: none; } }
 @media (max-width: 760px) {
   .app-body > .menu-toggle { top: 8px; left: 8px; }
