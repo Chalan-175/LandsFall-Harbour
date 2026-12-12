@@ -43,7 +43,7 @@ export default function TouchAssistPanel({ draft, capabilities, disabled, change
 
   return (
     <fieldset disabled={disabled}>
-      <legend>カーソルの慣性移動</legend>
+      <legend>カーソルの慣性・精密ポインティング</legend>
       {check("cursorInertiaDisabled", "1本指で動かして離したとき、カーソルを慣性で進める")}
       {!settings.cursorInertiaDisabled && <>
         {slider("cursorInertiaStrengthPercent", caps.cursorInertiaStrengthPercent, caps.cursorInertiaStrengthDefault,
@@ -51,6 +51,8 @@ export default function TouchAssistPanel({ draft, capabilities, disabled, change
         {slider("cursorInertiaDecayPercent", caps.cursorInertiaDecayPercent, caps.cursorInertiaDecayDefault,
           "慣性の伸び", "%", 1, 1, "15 ms ごとに残る速度の割合。大きいほど長く進みます。")}
       </>}
+      {slider("precisionSpeedPercent", caps.precisionSpeedPercent, 0, "指を足したときのカーソル速度", "%", 1, 5,
+        "1本指でカーソルを動かしている間に別の指を置くと、置いている間だけこの速度になります。反対側のパッドでも働きます。2本を同時に置けば今までどおりスクロールです。", "オフ")}
       <div className="profile-controls">
         <button type="button" className="secondary-button" disabled={!tuned}
           onClick={() => change({ ...defaultTouchAssistSettings(), cursorInertiaDisabled: settings.cursorInertiaDisabled })}>
