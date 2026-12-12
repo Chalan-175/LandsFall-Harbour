@@ -36,6 +36,7 @@ import { decodeKeyTrialEvent, decodeKeyTrialReply, encodeHidSuppressionRequest, 
   KEY_TRIAL_PROTOCOL_VERSION } from "./keyTrialProtocol";
 import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
+import DeviceStatusBar from "./DeviceStatusBar";
 
 type Session = {
   close: () => Promise<void>;
@@ -1059,6 +1060,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       <div className="app-messages">
         {error && <p className="error" role="alert">{error}</p>}
         {!serialAvailable && <p className="notice" role="status">このブラウザでは Web Serial を利用できません。デスクトップ版の Chrome または Edge で開いてください。</p>}
+        <DeviceStatusBar callRpc={deviceName ? connection.current?.call ?? null : null} />
         {navigating && !dialogOpen && <p role="status">画面を切り替えています。キー試験の動作中は終了を確認します…</p>}
       </div>
       {!deviceName && <main className="connection-gate" aria-label="接続案内">

@@ -78,6 +78,7 @@ h2 { font-size: 22px; letter-spacing: -.035em; margin: 0; }
 .primary-button:focus-visible, .secondary-button:focus-visible { outline: 2px solid #a6c4f8; outline-offset: 3px; }
 .layer-heading { font-size: 16px; margin: 10px 0 0; }
 .keymap-help { color: #999; font-size: 11px; line-height: 1.7; margin: 10px 0 16px; }
+.device-status { margin: 4px 0; }
 .binding-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 9px; }
 .binding { display: flex; flex-direction: column; gap: 6px; min-height: 87px; padding: 11px; background: #202024; border: 1px solid #3b3b40; border-radius: 8px; overflow-wrap: anywhere; }
 .binding-position, .binding-params { color: #999; font-size: 10px; }
