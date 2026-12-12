@@ -1058,7 +1058,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       {modal}
       <div className="app-messages">
         {error && <p className="error" role="alert">{error}</p>}
-        {!serialAvailable && <p className="notice" role="status">このブラウザでは Web Serial を利用できません。デスクトップ版の Chrome または Edge で開いてください。</p>}
+        {!serialAvailable && <p className="notice" role="status">このブラウザでは USB 接続を利用できません。デスクトップ版の Chrome / Edge、または Android 版の Chrome で開いてください。</p>}
         {navigating && !dialogOpen && <p role="status">画面を切り替えています。キー試験の動作中は終了を確認します…</p>}
       </div>
       {!deviceName && <main className="connection-gate" aria-label="接続案内">
