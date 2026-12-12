@@ -437,6 +437,17 @@ button.binding[aria-pressed="true"], button.physical-key[aria-pressed="true"] { 
 .exit-settings:hover .exit-settings-label, .exit-settings:focus-visible .exit-settings-label { max-width: 12em; opacity: 1; margin-right: 8px; }
 .workspace-heading { padding-right: 64px; }
 .connect-button { width: auto; min-width: 150px; justify-content: center; margin-top: 24px; }
+.touch-assist-pads { margin: 8px 0; }
+.touch-assist-pads svg { display: block; width: 100%; max-width: 520px; }
+.touch-assist-pads text { font-size: 6px; fill: #999; }
+.touch-assist-pad { fill: none; stroke: #777; stroke-width: 0.6; }
+.touch-assist-guard { fill: #5aa9e6; opacity: 0.45; }
+.touch-assist-corner { fill: none; stroke: #d07fd0; stroke-width: 1.2; stroke-dasharray: 2 1.2; }
+.touch-assist-pads figcaption { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; }
+.touch-assist-key { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: middle; box-sizing: border-box; }
+.touch-assist-key-guard { background: #5aa9e6; }
+.touch-assist-key-corner { border: 1.5px dashed #d07fd0; }
+.touch-assist-corners { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 8px 0 14px; }
 @media (prefers-reduced-motion: reduce) { .exit-settings-label { transition: none; } }
 @media (max-width: 760px) {
   .app-body > .menu-toggle { top: 8px; left: 8px; }
