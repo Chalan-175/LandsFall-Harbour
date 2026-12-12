@@ -9,6 +9,7 @@ import { decodeTrackpadReply, defaultTrackpadSettings, encodeTrackpadRequest,
   validateTrackpadSettings, trackpadProfileLabel } from "./trackpadSettingsProtocol";
 import type { TrackpadCapabilities, TrackpadSettings, TrackpadSnapshot } from "./trackpadSettingsProtocol";
 import { StudioRpcTimeoutError } from "./studioRpc";
+import TouchAssistPanel from "./TouchAssistPanel";
 import type { StudioRpcCall } from "./studioRpc";
 
 type Props = { callRpc: StudioRpcCall | null; studioUnlocked: boolean | null; active?: boolean };
@@ -361,6 +362,8 @@ export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active 
                   value={Number.isNaN(draft.inertiaMaxDurationMs) ? "" : draft.inertiaMaxDurationMs} onChange={(event) => update("inertiaMaxDurationMs", event.target.valueAsNumber)} />
               </label>
             </fieldset>
+            <TouchAssistPanel draft={draft} capabilities={capabilities} disabled={controlsDisabled}
+              change={(next) => update("touchAssist", next)} />
           </div>}
           {validationMessage && <p className="error" role="alert">{validationMessage}</p>}
           {operationMessage && <p className="settings-status" role="status">{operationMessage}</p>}

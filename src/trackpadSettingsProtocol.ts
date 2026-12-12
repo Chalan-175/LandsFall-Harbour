@@ -3,6 +3,10 @@ import type { SideState } from "./trackpadActivationProtocol.ts";
 import protobuf from "protobufjs/minimal.js";
 import type { Writer as ProtoWriter } from "protobufjs/minimal.js";
 
+import { decodeTouchAssistCapabilities, decodeTouchAssistSettings, encodeTouchAssistSettings,
+  equalTouchAssistSettings, validateTouchAssistSettings } from "./touchAssist";
+import type { TouchAssistCapabilities, TouchAssistSettings } from "./touchAssist";
+
 const { Reader, Writer } = protobuf;
 
 export const TRACKPAD_SUBSYSTEM = "landsfall__trackpad";
@@ -28,6 +32,8 @@ export type TrackpadSettings = {
   inertiaDecayPercent: number;
   inertiaMaxDurationMs: number;
   inertiaInitialVelocityPercent: number;
+  /** Absent means the firmware defaults. */
+  touchAssist?: TouchAssistSettings;
 };
 
 export type TrackpadCapabilities = {
@@ -50,6 +56,8 @@ export type TrackpadCapabilities = {
   driverScrollDivisor: number;
   driverInertiaTriggerMs: number;
   driverInertiaTickMs: number;
+  /** Present when the firmware reports the touch assists. */
+  touchAssist?: TouchAssistCapabilities;
 };
 
 export type TrackpadSnapshot = {
@@ -179,6 +187,7 @@ function encodeSettings(settings: TrackpadSettings): Uint8Array {
   if (settings.scrollStartTenthsMm !== undefined) {
     uint32Field(writer, 15, settings.scrollStartTenthsMm);
   }
+  if (settings.touchAssist) encodeTouchAssistSettings(settings.touchAssist, (field, value) => uint32Field(writer, field, value));
   return writer.finish();
 }
 
@@ -247,6 +256,8 @@ function parseCapabilities(bytes: Uint8Array): TrackpadCapabilities {
     driverScrollDivisor: numberAt(record, 15),
     driverInertiaTriggerMs: numberAt(record, 16),
     driverInertiaTickMs: numberAt(record, 17),
+    touchAssist: decodeTouchAssistCapabilities((field) => numberAt(record, field),
+      (field) => { const body = bytesAt(record, field); return body ? parseRange(body) : null; }),
   };
 }
 
@@ -268,6 +279,7 @@ function parseSettings(bytes: Uint8Array): TrackpadSettings {
     inertiaDecayPercent: numberAt(record, 12),
     inertiaMaxDurationMs: numberAt(record, 13),
     inertiaInitialVelocityPercent: numberAt(record, 14),
+    touchAssist: decodeTouchAssistSettings((field) => numberAt(record, field)),
   };
 }
 
@@ -334,7 +346,8 @@ export function equalTrackpadSettings(a: TrackpadSettings, b: TrackpadSettings):
     a.inertiaStartThreshold === b.inertiaStartThreshold &&
     a.inertiaDecayPercent === b.inertiaDecayPercent &&
     a.inertiaMaxDurationMs === b.inertiaMaxDurationMs &&
-    a.inertiaInitialVelocityPercent === b.inertiaInitialVelocityPercent;
+    a.inertiaInitialVelocityPercent === b.inertiaInitialVelocityPercent &&
+    equalTouchAssistSettings(a.touchAssist, b.touchAssist);
 }
 
 export function validateTrackpadSettings(settings: TrackpadSettings, caps: TrackpadCapabilities): string | null {
@@ -373,7 +386,7 @@ export function validateTrackpadSettings(settings: TrackpadSettings, caps: Track
        settings.inertiaMaxDurationMs < 50 || settings.inertiaMaxDurationMs > caps.inertiaMaxDurationMs.max)) {
     return `慣性持続時間は0（無制限）または50〜${caps.inertiaMaxDurationMs.max} msで入力してください。`;
   }
-  return null;
+  return validateTouchAssistSettings(settings.touchAssist, caps.touchAssist);
 }
 
 export function trackpadProfileLabel(id: number): string {
