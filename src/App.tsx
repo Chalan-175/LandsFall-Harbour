@@ -36,6 +36,9 @@ import { decodeKeyTrialEvent, decodeKeyTrialReply, encodeHidSuppressionRequest, 
   KEY_TRIAL_PROTOCOL_VERSION } from "./keyTrialProtocol";
 import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
+import { buildKeymapFile, downloadKeymapFile, keymapImportSummary, pickKeymapFile, planKeymapImport } from "./keymapFile";
+import SettingsBackupButton from "./SettingsBackupButton";
+import { keymapFromBackup } from "./settingsBackup";
 
 type Session = {
   close: () => Promise<void>;
@@ -142,6 +145,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const [keymapBusy, setKeymapBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editorMessage, setEditorMessage] = useState<string | null>(null);
+  const [keymapFileMessage, setKeymapFileMessage] = useState<string | null>(null);
   const [trialStatus, setTrialStatus] = useState("接続後に対応状況を確認します。");
   const [trialReady, setTrialReady] = useState(false);
   const [trialSupportsSuppression, setTrialSupportsSuppression] = useState(false);
@@ -935,6 +939,31 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const canAutoApply = canWriteKeymap && pendingCount > invalidDrafts && (!layerRename || dialogOpen) && !applyFailed;
   const canSaveKeymap = canWriteKeymap && unsaved && !pendingCount;
   const canDiscardKeymap = canWriteKeymap && (unsaved || pendingCount > 0);
+  const exportKeymapFile = () => {
+    if (keymap.status !== "ready") return;
+    try {
+      downloadKeymapFile(buildKeymapFile(keymap.data, behaviorDetails, behaviorNames, deviceName));
+      setKeymapFileMessage("キーマップをファイルに書き出しました。");
+    } catch (cause) {
+      setKeymapFileMessage(cause instanceof Error ? cause.message : "書き出せませんでした。");
+    }
+  };
+  const importKeymapFile = () => {
+    void pickKeymapFile().then((file) => {
+      if (file === null) return;
+      if (keymap.status !== "ready" || !canWriteKeymap || pendingCount > 0) {
+        setKeymapFileMessage("読み込み中に状態が変わったため中止しました。もう一度お試しください。");
+        return;
+      }
+      const plan = planKeymapImport(keymapFromBackup(file), keymap.data, behaviorDetails, behaviorNames,
+        { parameters, validBinding, equalBinding });
+      setEditorMessage(null);
+      setApplyFailed(false);
+      setDrafts(plan.drafts);
+      setNameDrafts(plan.nameDrafts);
+      setKeymapFileMessage(keymapImportSummary(plan));
+    }).catch((cause) => setKeymapFileMessage(cause instanceof Error ? cause.message : "読み込めませんでした。"));
+  };
   const keymapDraft = useMemo(() => ({ drafts, nameDrafts }), [drafts, nameDrafts]);
   useAutoApply(keymapDraft, canAutoApply, applyKeymapEdits);
   useSettingsEdit("keymap", {
@@ -1020,10 +1049,17 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         <span role="status">{pendingCount > 0 ? `未反映 ${pendingCount} 件` : unsaved ? "未保存の変更あり" : "デバイスのキーマップ"}</span>
         <button className="primary-button" type="button" disabled={!canSaveKeymap}
           onClick={() => void saveOrDiscard(true)}>保存</button>
+        {route === "#/keymap" && <>
+          <button className="secondary-button" type="button" title="現在のキーマップを JSON ファイルに保存します"
+            disabled={keymapBusy || editing || pendingCount > 0} onClick={exportKeymapFile}>書き出し</button>
+          <button className="secondary-button" type="button" title="JSON ファイルのキーマップを読み込み、未保存の変更として反映します"
+            disabled={!canWriteKeymap || pendingCount > 0} onClick={importKeymapFile}>読み込み</button>
+        </>}
         <button className="secondary-button" type="button" disabled={!canDiscardKeymap}
           onClick={() => void saveOrDiscard(false)}>破棄</button>
         {invalidDrafts > 0 && <p role="status" className="keymap-help">未反映のうち {invalidDrafts} 件に有効な値を入力してください。</p>}
         {editorMessage && <p role="status" className="keymap-help">{editorMessage}</p>}
+        {route === "#/keymap" && keymapFileMessage && <p role="status" className="keymap-help">{keymapFileMessage}</p>}
       </div>
     );
   }
@@ -1092,6 +1128,9 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
             <a href={target} aria-current={(target === "#/keymap" ? route === "#/keymap" || route === "#/keyboard/default-layer" : target === "#/trackpad/feel" ? route.startsWith("#/trackpad/") : target === "#/setup/keys" ? route.startsWith("#/setup/") : route === target) ? "page" : undefined}
               onClick={(event) => { event.preventDefault(); navigate(target); }}><MaterialIcon name={icon} className="nav-icon" /><span>{label}</span>{target === "#/setup/keys" && atiError && <span className="ati-badge" role="img" aria-label="トラックパッドセンサーエラーあり"><MaterialIcon name="warning" /></span>}</a>
           </div>)}
+          <SettingsBackupButton callRpc={deviceName ? connection.current?.call ?? null : null} device={deviceName}
+            keymap={() => keymap.status !== "ready" ? { file: null, note: "読み込まれていません。" }
+              : { file: buildKeymapFile(keymap.data, behaviorDetails, behaviorNames, deviceName), note: null }} />
           <p className="nav-caption">LANDSFALL HARBOUR<br />EARLY ACCESS · 0.1</p>
         </nav>
         <main ref={workspace} className="workspace" aria-busy={navigating} inert={menuOpen}>
