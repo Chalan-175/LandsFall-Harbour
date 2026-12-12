@@ -50,6 +50,7 @@ export type TrackpadCapabilities = {
   driverScrollDivisor: number;
   driverInertiaTriggerMs: number;
   driverInertiaTickMs: number;
+  supportsStatus: boolean;
 };
 
 export type TrackpadSnapshot = {
@@ -65,9 +66,29 @@ export type TrackpadSnapshot = {
   temporary: boolean;
 };
 
+export type BatteryState = {
+  known: boolean;
+  valid: boolean;
+  percent: number;
+  millivolts: number;
+  usbPowered: boolean;
+  ageMs: number;
+  /** 0, or a negative errno; -16 (EBUSY) while the trackpad holds the sensor. */
+  result: number;
+};
+
+export type DeviceStatus = {
+  firmwareCommit: string;
+  firmwareModified: boolean;
+  centralSide: "left" | "right";
+  centralBattery: BatteryState | null;
+  peripheralBattery: BatteryState | null;
+};
+
 export type TrackpadReply =
   | { kind: "capabilities"; capabilities: TrackpadCapabilities }
   | { kind: "snapshot"; snapshot: TrackpadSnapshot }
+  | { kind: "status"; status: DeviceStatus }
   | { kind: "error"; code: number; message: string; snapshot: TrackpadSnapshot | null };
 
 export function defaultTrackpadSettings(): TrackpadSettings {
@@ -189,7 +210,7 @@ function encodeRevisionRequest(operation: "save" | "restoreSaved" | "stopPreview
 }
 
 export function encodeTrackpadRequest(
-  operation: "getCapabilities" | "getSettings" | "applyTemporary" | "save" | "restoreSaved" | "stopPreview",
+  operation: "getCapabilities" | "getSettings" | "applyTemporary" | "save" | "restoreSaved" | "stopPreview" | "getStatus",
   settings?: TrackpadSettings,
   revision?: string,
   profileId = 0,
@@ -201,6 +222,7 @@ export function encodeTrackpadRequest(
     return Uint8Array.from([...bytes, ...suffix.finish()]);
   };
   if (operation === "getCapabilities") return Writer.create().uint32(10).uint32(0).finish();
+  if (operation === "getStatus") return Writer.create().uint32(66).uint32(0).finish();
   if (operation === "getSettings") {
     const request = Writer.create().uint32(10).uint32(0).finish();
     return target(Writer.create().uint32(18).bytes(request).finish());
@@ -247,6 +269,7 @@ function parseCapabilities(bytes: Uint8Array): TrackpadCapabilities {
     driverScrollDivisor: numberAt(record, 15),
     driverInertiaTriggerMs: numberAt(record, 16),
     driverInertiaTickMs: numberAt(record, 17),
+    supportsStatus: numberAt(record, 23) !== 0,
   };
 }
 
@@ -300,6 +323,36 @@ function parseSnapshot(bytes: Uint8Array): TrackpadSnapshot {
   };
 }
 
+function sint32At(record: ProtoRecord, field: number): number {
+  const raw = numberAt(record, field);
+  return (raw >>> 1) ^ -(raw & 1);
+}
+
+function parseBattery(bytes: Uint8Array | null): BatteryState | null {
+  if (!bytes) return null;
+  const record = parseRecord(bytes);
+  return {
+    valid: numberAt(record, 1) !== 0,
+    percent: numberAt(record, 2),
+    millivolts: numberAt(record, 3),
+    usbPowered: numberAt(record, 4) !== 0,
+    ageMs: numberAt(record, 5),
+    result: sint32At(record, 6),
+    known: numberAt(record, 7) !== 0,
+  };
+}
+
+function parseStatus(bytes: Uint8Array): DeviceStatus {
+  const record = parseRecord(bytes);
+  return {
+    firmwareCommit: textAt(record, 1),
+    firmwareModified: numberAt(record, 2) !== 0,
+    centralSide: numberAt(record, 3) === 1 ? "right" : "left",
+    centralBattery: parseBattery(bytesAt(record, 4)),
+    peripheralBattery: parseBattery(bytesAt(record, 5)),
+  };
+}
+
 export function decodeTrackpadReply(bytes: Uint8Array): TrackpadReply {
   const response = parseRecord(bytes);
   const errorBytes = bytesAt(response, 1);
@@ -317,6 +370,8 @@ export function decodeTrackpadReply(bytes: Uint8Array): TrackpadReply {
   if (capabilitiesBytes) return { kind: "capabilities", capabilities: parseCapabilities(capabilitiesBytes) };
   const snapshotBytes = bytesAt(response, 3);
   if (snapshotBytes) return { kind: "snapshot", snapshot: parseSnapshot(snapshotBytes) };
+  const statusBytes = bytesAt(response, 4);
+  if (statusBytes) return { kind: "status", status: parseStatus(statusBytes) };
   throw new Error("トラックパッド RPC 応答を読み取れませんでした。");
 }
 
