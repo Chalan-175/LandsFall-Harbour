@@ -62,14 +62,19 @@ export function useSettingsLeave(registry: ReturnType<typeof createSettingsRegis
   const { edits } = registry;
   const [prompt, setPrompt] = useState<{ ids: string[]; destination: "画面" | "接続" } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState(false);
+  const [failure, setFailure] = useState("");
   useSyncExternalStore(registry.subscribe, () => prompt ? registry.snapshot() : 0);
   const resolve = useRef<((result: boolean) => void) | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    if (prompt) dialog.current?.showModal();
-    else dialog.current?.close();
+    if (!prompt) {
+      dialog.current?.close();
+      return;
+    }
+    dialog.current?.showModal();
+    // React's autoFocus runs while the dialog is still hidden.
+    dialog.current?.querySelector<HTMLButtonElement>(".dialog-cancel")?.focus();
   }, [prompt]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -85,7 +90,8 @@ export function useSettingsLeave(registry: ReturnType<typeof createSettingsRegis
     resolve.current?.(result);
     resolve.current = null;
     setPrompt(null);
-    setFailure(false);
+    setBusy(false);
+    setFailure("");
   }
 
   function confirmLeave(destination: "画面" | "接続" = "画面", selected?: readonly string[]) {
@@ -98,20 +104,27 @@ export function useSettingsLeave(registry: ReturnType<typeof createSettingsRegis
 
   const pending = prompt?.ids.map(id => edits.get(id)).filter(edit => edit?.dirty) ?? [];
   async function proceed(choice: SettingsEditChoice) {
-    if (busy || !prompt) return;
+    const request = resolve.current;
+    if (busy || !prompt || !request) return;
+    // A lock notification or USB disconnect invalidates the whole request,
+    // including any remaining writes and callbacks from the previous session.
+    const current = () => resolve.current === request;
     setBusy(true);
-    setFailure(false);
+    setFailure("");
     try {
-      const result = await runSettingsEdits(edits, prompt.ids, choice);
+      const result = await runSettingsEdits(edits, prompt.ids, choice, current);
+      if (!current()) return;
       if (result.failed) {
-        setFailure(true);
+        const verb = choice === "save" ? "保存" : "破棄";
+        const completed = result.completed.length ? `${result.completed.join("、")}を${verb}しました。` : "";
+        setFailure(`${completed}${result.failed}を${verb}できませんでした。`);
         return;
       }
       finish(true);
     } catch {
-      setFailure(true);
+      if (current()) setFailure("変更を処理できませんでした。");
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }
 
@@ -124,14 +137,14 @@ export function useSettingsLeave(registry: ReturnType<typeof createSettingsRegis
       <p>{pending.map(edit => edit?.label).join("、")}</p>
       <p>{prompt.destination === "接続" ? "切断する前に変更をどうしますか？" : "画面を離れる前に変更をどうしますか？"}</p>
       {!failure && pending.some(edit => !edit?.canSave) && <p role="status">反映待ち、または保存できない設定があります。</p>}
-      {failure && <p role="alert">変更を処理できませんでした。キャンセルして設定の状態を確認してください。</p>}
+      {failure && <p role="alert" className="error">{failure}キャンセルして設定の状態を確認してください。</p>}
       <div className="panel-actions">
-        <button type="button" className="primary-button" disabled={busy || (failure && !pending.length) || pending.some(edit => !edit?.canSave)} onClick={() => void proceed("save")}>保存して離れる</button>
-        <button type="button" className="secondary-button" disabled={busy || (failure && !pending.length) || pending.some(edit => !edit?.canDiscard)} onClick={() => void proceed("discard")}>破棄して離れる</button>
-        <button type="button" className="secondary-button" autoFocus disabled={busy} onClick={() => finish(false)}>キャンセル</button>
+        <button type="button" className="primary-button" disabled={busy || (!!failure && !pending.length) || pending.some(edit => !edit?.canSave)} onClick={() => void proceed("save")}>保存して{prompt.destination === "接続" ? "切断" : "離れる"}</button>
+        <button type="button" className="secondary-button" disabled={busy || (!!failure && !pending.length) || pending.some(edit => !edit?.canDiscard)} onClick={() => void proceed("discard")}>破棄して{prompt.destination === "接続" ? "切断" : "離れる"}</button>
+        <button type="button" className="secondary-button dialog-cancel" disabled={busy} onClick={() => finish(false)}>キャンセル</button>
       </div>
     </>}
   </dialog>;
 
-  return { modal, confirmLeave, dialogOpen: !!prompt };
+  return { modal, confirmLeave, cancelLeave: () => finish(false), dialogOpen: !!prompt };
 }

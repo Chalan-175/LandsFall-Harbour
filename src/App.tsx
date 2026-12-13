@@ -1,18 +1,24 @@
 import type { ActivationPolicy, PeripheralConnection } from "./trackpadActivationProtocol";
 import GestureSettingsPanel from "./GestureSettingsPanel";
+import type { PadView } from "./GestureRegionEditor";
 import GestureSettingsActions from "./GestureSettingsActions";
-import { gestureEditIds } from "./settingsEditOperations";
 import { hasExtendedGestureBindings, hasGestureBindings, landsfallPhysicalKeyCount, rotationGestureBindingCount, legacyTipTapBindingCount } from "./trackpadGestures";
 import { createSettingsRegistry, SettingsEditsContext, SettingsTransitionContext, useAutoApply, useSettingsEdit, useSettingsLeave } from "./settingsEdits";
 import MaterialIcon from "./MaterialIcon";
-import WorkspaceTabs from "./WorkspaceTabs";
+import HarbourNavigation from "./HarbourNavigation";
+import ConnectionGate from "./ConnectionGate";
 import StudioUnlockGuide from "./StudioUnlockGuide";
 import WarningMessage from "./WarningMessage";
 import { SetupTrackpad } from "./ChannelDiagnosticsPanel";
 import { enabledSideHasAtiError } from "./atiPolicy";
 import { useAtiDiagnostics } from "./useAtiDiagnostics";
-import KeyBindingLegend from "./KeyBindingLegend";
-import { useEffect, useMemo, useRef, useState } from "react";
+import KeymapExplorer from "./KeymapExplorer";
+import { physicalKeyCount } from "./assignmentSearch";
+import type { BindingDraft } from "./assignmentSearch";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { sameBinding as equalBinding, validBinding } from "./playgroundBindings";
+import { inactiveTrial, TemporaryPlayground } from "./playgroundTemporary";
+import type { PlaygroundTemporary } from "./playgroundTemporary";
 import { create_rpc_connection, MetaError, NoResponseError } from "@zmkfirmware/zmk-studio-ts-client";
 import type { Notification, RpcConnection } from "@zmkfirmware/zmk-studio-ts-client";
 import type { Keymap, PhysicalLayouts } from "@zmkfirmware/zmk-studio-ts-client/keymap";
@@ -22,22 +28,23 @@ import { ErrorConditions } from "@zmkfirmware/zmk-studio-ts-client/meta";
 import { LockState } from "@zmkfirmware/zmk-studio-ts-client/core";
 import { connectSerial } from "./serialTransport";
 import BindingParameters from "./BindingParameters";
-import { bindingLabel, parameters, accepts, defaultParameter } from "./keymapPresentation";
+import { bindingLabel, describeBinding, parameters, accepts, defaultParameter } from "./keymapPresentation";
 import ScrollRegion from "./ScrollRegion";
-import PointerPlayground from "./PointerPlayground";
+import type { GestureSnapshot } from "./gestureSettingsProtocol";
+import { tipTapCanHold } from "./tipTapBindings";
 import TrackpadSettingsPanel from "./TrackpadSettingsPanel";
 import HostBaseLayerPanel from "./HostBaseLayerPanel";
 import DeveloperPanel from "./DeveloperPanel";
 import TrackpadActivationPanel from "./TrackpadActivationPanel";
 import { useHarbourNavigation } from "./useHarbourNavigation";
-import landsfallLogo from "./assets/landsfall-logo.webp";
-import { finishTrialBeforeNavigation } from "./navigation";
+import { destinationFor, finishTrialBeforeNavigation } from "./navigation";
 import { decodeKeyTrialEvent, decodeKeyTrialReply, encodeHidSuppressionRequest, encodeKeyTrialRequest, HARBOUR_SUBSYSTEM,
   KEY_TRIAL_PROTOCOL_VERSION } from "./keyTrialProtocol";
 import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
 
 type Session = {
+  playground?: TemporaryPlayground;
   close: () => Promise<void>;
   rpc: RpcConnection;
   call: StudioRpcCall;
@@ -51,8 +58,8 @@ type Session = {
   lastTrialSequence: number | null;
 };
 
-function PeripheralConnectionStatus({ status, showDisconnected = true }: {
-  status: PeripheralConnection["status"]; showDisconnected?: boolean;
+function PeripheralConnectionStatus({ connection, showDisconnected = true }: {
+  connection: PeripheralConnection; showDisconnected?: boolean;
 }) {
   const messages = {
     checking: "ペリフェラルの接続を確認しています。",
@@ -61,9 +68,10 @@ function PeripheralConnectionStatus({ status, showDisconnected = true }: {
     unavailable: "ペリフェラルの接続状態を取得できませんでした。",
   };
   return <div role="status" aria-atomic="true">
-    {status === "disconnected" ? (showDisconnected && <WarningMessage>
-      <strong>ペリフェラルが接続されていません</strong>
-    </WarningMessage>) : <p className="settings-status">{messages[status]}</p>}
+    {connection.status === "disconnected" ? (showDisconnected && <WarningMessage>
+      <strong>{connection.sideMask === 1 ? "左" : "右"}側（ペリフェラル）が未接続です。</strong>
+      未接続側の電源と左右の接続を確認してください。接続中の側はそのまま確認できます。
+    </WarningMessage>) : <p className="settings-status">{messages[connection.status]}</p>}
   </div>;
 }
 type KeymapState =
@@ -72,19 +80,8 @@ type KeymapState =
   | { status: "unavailable" | "error"; message: string };
 
 type Binding = Keymap["layers"][number]["bindings"][number];
-type BindingDraft = { layerId: number; keyPosition: number; binding: Binding };
 
-function equalBinding(a: Binding, b: Binding) {
-  return a.behaviorId === b.behaviorId && a.param1 === b.param1 && a.param2 === b.param2;
-}
-
-function validBinding(binding: Binding, detail: GetBehaviorDetailsResponse | undefined) {
-  return !!detail && (["param1", "param2"] as const).every(param => {
-    const options = parameters(detail, param, binding.param1);
-    return options.length ? options.some(option => accepts(option, binding[param])) : binding[param] === 0;
-  });
-}
-
+const PointerPlayground = lazy(() => import("./PointerPlayground"));
 const RpcTimeoutError = StudioRpcTimeoutError;
 
 const SUPPRESSION_RENEWAL_MS = 1000;
@@ -93,18 +90,6 @@ const SUPPRESSION_ACK_DEADLINE_MS = 2500;
 function rpcUnavailable(cause: unknown): boolean {
   return cause instanceof NoResponseError ||
     (cause instanceof MetaError && cause.condition === ErrorConditions.RPC_NOT_FOUND);
-}
-
-function BrandLockup() {
-  return (
-    <span className="brand-lockup">
-      <picture className="logo-crop">
-        <source srcSet={landsfallLogo} type="image/webp" />
-        <img src={`${import.meta.env.BASE_URL}landsfall-logo.png`} alt="LandsFall" />
-      </picture>
-      <span className="harbour-word">HARBOUR<span className="harbour-rule" /></span>
-    </span>
-  );
 }
 
 function App() {
@@ -124,7 +109,9 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const [keymap, setKeymap] = useState<KeymapState>({ status: "idle" });
   const [selectedLayer, setSelectedLayer] = useState(0);
   const [gestureLayerId, setGestureLayerId] = useState<number | null>(null);
-  const [gestureSettingsSupported, setGestureSettingsSupported] = useState(false);
+  const [gestureSnapshot, setGestureSnapshot] = useState<GestureSnapshot | null>(null);
+  const gestureSettingsSupported = gestureSnapshot !== null;
+  const [gestureSide, setGestureSide] = useState<PadView["side"]>();
   const [gestureSettingsDirty, setGestureSettingsDirty] = useState(false);
   const [gesturePosition, setGesturePosition] = useState<number | null>(null);
   const [behaviorNames, setBehaviorNames] = useState<Record<number, string>>({});
@@ -137,11 +124,13 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const [applyFailed, setApplyFailed] = useState(false);
   const keymapOperation = useRef(false);
   const [unsaved, setUnsaved] = useState(false);
+  const [unsavedKnown, setUnsavedKnown] = useState(false);
   const [previousLayerNames, setPreviousLayerNames] = useState<Record<number, string>>({});
   const [previousBindings, setPreviousBindings] = useState<Record<string, Binding>>({});
   const [keymapBusy, setKeymapBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editorMessage, setEditorMessage] = useState<string | null>(null);
+  const [playgroundStatus, setPlaygroundStatus] = useState(inactiveTrial);
   const [trialStatus, setTrialStatus] = useState("接続後に対応状況を確認します。");
   const [trialReady, setTrialReady] = useState(false);
   const [trialSupportsSuppression, setTrialSupportsSuppression] = useState(false);
@@ -151,23 +140,22 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const [trialPressed, setTrialPressed] = useState<number[]>([]);
   const [activationPolicy, setActivationPolicy] = useState<ActivationPolicy | null>(null);
   const [peripheralConnection, setPeripheralConnection] = useState<PeripheralConnection>({ status: "checking" });
+  const padView: PadView = {
+    side: gestureSide ?? (peripheralConnection.status === "disconnected" && peripheralConnection.sideMask === 1 ? "右" : "左"),
+    select: setGestureSide,
+  };
   const activationMask = activationPolicy?.sideMask ?? null;
   const peripheralTrackpadSelected = peripheralConnection.status === "disconnected" &&
     ((activationMask ?? 0) & peripheralConnection.sideMask) !== 0;
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const connection = useRef<Session | null>(null);
   const keymapLoading = useRef<Session | null>(null);
   const closingPromise = useRef<Promise<void> | null>(null);
   const idleWaiters = useRef<Array<() => void>>([]);
-  const { modal, confirmLeave, dialogOpen } = useSettingsLeave(settingsRegistry);
-  const { route, menuOpen, setMenuOpen, navigating, workspace, navigate } = useHarbourNavigation(async () => {
-    const ids = route === "#/keymap" ? ["keymap"]
-      : route === "#/keyboard/default-layer" ? ["host-base"]
-      : route === "#/trackpad/gestures" ? gestureEditIds
-      : route === "#/trackpad/feel" ? ["trackpad-feel"]
-      : route === "#/trackpad/activation" ? ["trackpad-activation"]
-      : route === "#/diagnostics" ? ["processing"] : [];
-    if (!await confirmLeave("画面", ids)) return false;
+  const { modal, confirmLeave, cancelLeave, dialogOpen } = useSettingsLeave(settingsRegistry);
+  const { route, narrow, menuOpen, setMenuOpen, navigating, navigate } = useHarbourNavigation(async () => {
+    const trial = connection.current?.playground;
+    if (trial?.active && !await trial.restore()) return false;
+    if (!await confirmLeave("画面", destinationFor(route).edits)) return false;
     await finishTrialBeforeNavigation({
       isOperating: () => !!connection.current?.trialOperation,
       waitForIdle: () => new Promise<void>((resolve) => idleWaiters.current.push(resolve)),
@@ -175,10 +163,12 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       stop: () => stopTrial(),
       waitForClose: async () => { if (closingPromise.current) await closingPromise.current; },
     });
-  });
+  }, studioUnlocked === true);
 
   const disconnect = () => {
+    cancelLeave();
     const session = connection.current;
+    session?.playground?.close();
     if (session?.suppressionTimer) clearInterval(session.suppressionTimer);
     connection.current = null;
     idleWaiters.current.splice(0).forEach((resolve) => resolve());
@@ -206,8 +196,10 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     setSelectedLayer(0);
     setGestureLayerId(null);
     setGesturePosition(null);
+    setGestureSide(undefined);
     setSelectedPosition(null);
     setUnsaved(false);
+    setUnsavedKnown(false);
     setPreviousBindings({});
     setPreviousLayerNames({});
     setDrafts([]);
@@ -227,6 +219,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
 
   const disconnectManually = async () => {
     const session = connection.current;
+    if (session?.playground?.active && !await session.playground.restore()) return;
     if (!session || session.trialOperation || !await confirmLeave("接続") || connection.current !== session || session.trialOperation) return;
     let suppressionUnconfirmed = false;
     if (session) {
@@ -335,7 +328,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       setTrialSupportsSuppression(reply.supportsHidSuppression);
       setTrialSuppressesBehaviors(reply.suppressesPhysicalKeyBehaviors);
       setTrialStatus(reply.supportsHidSuppression
-        ? "開始ボタンを押すとキー出力の抑止を開始できます。"
+        ? "確認を始めたら、左右のキーを1つずつ押してください。反応したキーにチェックが付きます。"
         : "このファームウェアはキー出力の抑止に対応していないため、確認を開始できません。");
     } catch (cause) {
       if (connection.current !== session) return;
@@ -376,7 +369,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         setTrialSuppressed(true);
         startSuppressionTimer(session);
       }
-      setTrialStatus("試験中。接続先へのキー入力を抑止しています。");
+      setTrialStatus("確認中はパソコンにキーが入力されません。終了すると通常の入力に戻ります。");
     } catch (cause) {
       if (connection.current !== session) return;
       if (suppressionMayBeActive || cause instanceof RpcTimeoutError) {
@@ -416,7 +409,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       session.trialActive = false;
       session.lastTrialSequence = null;
       setTrialPressed([]);
-      setTrialStatus("キー試験を終了しました。");
+      setTrialStatus("確認を終了しました。通常のキー入力に戻りました。");
     } catch (cause) {
       failTrialSession(session, cause instanceof Error ? `キー試験の終了を確認できませんでした: ${cause.message}` : "キー試験の終了を確認できませんでした。", session.trialSuppressed);
     } finally {
@@ -458,9 +451,13 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const receiveTrial = (session: Session, notification: Notification) => {
     if (connection.current !== session) return;
     if (notification.core?.lockStateChanged === LockState.ZMK_STUDIO_CORE_LOCK_STATE_LOCKED) {
+      session.playground?.interrupt();
+      cancelLeave();
+      setError(null);
       setStudioUnlocked(false);
       setMenuOpen(false);
     } else if (notification.core?.lockStateChanged === LockState.ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED) {
+      setError(null);
       setStudioUnlocked(true);
       if (session.trialIndex === null) void discoverTrial(session);
     }
@@ -492,15 +489,26 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   };
 
   useEffect(() => {
+    // Outside this window letter releases are no longer observable. Never
+    // restore a gesture slot that might still be held on the keyboard.
+    const interrupt = () => { connection.current?.playground?.interrupt(); };
+    const protect = (event: BeforeUnloadEvent) => {
+      if (!connection.current?.playground?.active) return;
+      interrupt();
+      event.preventDefault();
+      event.returnValue = "";
+    };
     const onPageHide = () => {
       const session = connection.current;
       if (!session) return;
+      interrupt();
       clearSuppressionTimer(session);
-      void session.close().catch(() => {
+      void Promise.resolve(session.playground?.restore()).finally(() => session.close()).catch(() => {
         // The page is unloading; the firmware lease covers suppressed keys.
       });
     };
     const onVisibilityChange = () => {
+      if (document.hidden) interrupt();
       const session = connection.current;
       if (!document.hidden && session?.trialSuppressed &&
         Date.now() - session.suppressionLastAck >= SUPPRESSION_ACK_DEADLINE_MS) {
@@ -508,9 +516,13 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("blur", interrupt);
+    window.addEventListener("beforeunload", protect);
     window.addEventListener("pagehide", onPageHide);
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("blur", interrupt);
+      window.removeEventListener("beforeunload", protect);
       window.removeEventListener("pagehide", onPageHide);
     };
   });
@@ -518,6 +530,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const loadKeymap = async (session: Session, preserveSelection = false) => {
     if (keymapLoading.current === session) return;
     keymapLoading.current = session;
+    setUnsavedKnown(false);
     setKeymapBusy(true);
     setKeymap({ status: "loading" });
     try {
@@ -555,14 +568,18 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       try {
         const changes = await session.call({ keymap: { checkUnsavedChanges: true } }, 8000, "未保存状態の確認");
         if (connection.current !== session) return;
-        const deviceUnsaved = changes.keymap?.checkUnsavedChanges ?? false;
-        setUnsaved(deviceUnsaved);
-        if (!deviceUnsaved) {
+        const deviceUnsaved = changes.keymap?.checkUnsavedChanges;
+        await session.playground?.onLoad(data, deviceUnsaved);
+        if (connection.current !== session) return;
+        setUnsavedKnown(deviceUnsaved !== undefined);
+        setUnsaved(deviceUnsaved ?? false);
+        if (deviceUnsaved === false) {
           setPreviousBindings({});
           setPreviousLayerNames({});
         }
       } catch (cause) {
         if (cause instanceof RpcTimeoutError) throw cause;
+        if (connection.current === session) await session.playground?.onLoad(data, undefined);
       }
 
       const ids = [...new Set(data.layers.flatMap((layer) => layer.bindings.map((binding) => binding.behaviorId)))];
@@ -638,7 +655,11 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       const session: Session = {
         close: async () => { queued.close(); controller.abort(); await transport.close(); },
         rpc,
-        call: queued.call,
+        call: (request, timeout, description) => queued.call(request, timeout, description, () => {
+          const keymap = request.keymap;
+          if (keymap && !keymap.getKeymap && !keymap.getPhysicalLayouts && !keymap.checkUnsavedChanges &&
+              !session.playground?.writable) throw new Error("試遊用の割り当てを保護しています。");
+        }),
         trialIndex: null,
         trialActive: false,
         trialSuppressed: false,
@@ -654,11 +675,30 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       if (connection.current !== session) return;
       const name = response.core?.getDeviceInfo?.name;
       if (!name) throw new Error("ZMK Studio のデバイス情報を取得できませんでした。");
+      const serial = response.core!.getDeviceInfo!.serialNumber;
+      session.playground = new TemporaryPlayground(queued.call, serial, status => {
+        if (connection.current === session) setPlaygroundStatus(status);
+      }, (data, dirty) => {
+        if (connection.current !== session) return;
+        setKeymap(previous => previous.status === "ready" ? { ...previous, data } : previous);
+        setUnsavedKnown(true);
+        setUnsaved(dirty);
+        setPreviousBindings({});
+        setPreviousLayerNames({});
+        setEditorMessage(null);
+      });
+      await session.playground.recovery.open(serial);
+      if (connection.current !== session) return;
+      setPlaygroundStatus(session.playground.recovery.blocked
+        ? { phase: "blocked", message: session.playground.recovery.reason ?? "復旧情報を確認してください。" } : inactiveTrial);
       setDeviceName(name);
       void session.call({ core: { getLockState: true } }, 5000, "Studio ロック状態取得")
         .then((lock) => {
           if (connection.current === session) {
             const state = lock.core?.getLockState;
+            if (state !== LockState.ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED && state !== LockState.ZMK_STUDIO_CORE_LOCK_STATE_LOCKED) {
+              setError("Studio のロック状態を読み取れません。キーボードでロックを解除するか、接続し直してください。");
+            }
             setStudioUnlocked(state === LockState.ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED
               ? true : state === LockState.ZMK_STUDIO_CORE_LOCK_STATE_LOCKED ? false : null);
           }
@@ -694,7 +734,13 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     } catch (cause) {
       disconnect();
       if (cause instanceof DOMException && cause.name === "NotFoundError") return;
-      setError(cause instanceof Error ? cause.message : "接続できませんでした。");
+      if (cause instanceof DOMException && cause.name === "NetworkError") {
+        setError("USB ポートを開けませんでした。ほかのタブやアプリでの接続を終了してから、もう一度接続してください。");
+      } else if (cause instanceof DOMException && cause.name === "SecurityError") {
+        setError("USB ポートへのアクセスが許可されていません。ブラウザのサイト設定でシリアルポートの権限を確認してください。");
+      } else {
+        setError(cause instanceof Error ? cause.message : "接続できませんでした。USB ケーブルと接続先を確認してください。");
+      }
     } finally {
       setIsLoading(false);
     }
@@ -702,7 +748,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
 
   const addKeymapLayer = async () => {
     const session = connection.current;
-    if (!session || keymapOperation.current) return;
+    if (!session?.playground?.writable || keymapOperation.current) return;
     keymapOperation.current = true;
     setEditing(true);
     setEditorMessage(null);
@@ -731,6 +777,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   };
 
   const stageBinding = (layerId: number, keyPosition: number, original: Binding, binding: Binding) => {
+    if (!connection.current?.playground?.writable) return;
     setEditorMessage(null);
     setApplyFailed(false);
     setDrafts(previous => {
@@ -775,7 +822,10 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
 
   const applyKeymapEdits = async () => {
     const session = connection.current;
-    if (!session || keymap.status !== "ready" || !canAutoApply || keymapOperation.current) return false;
+    if (!session?.playground?.writable || keymap.status !== "ready" || !canAutoApply || keymapOperation.current) return false;
+    // Disabling the fieldset drops native focus during the automatic write.
+    // Restore it only if the user hasn't moved to another control in the meantime.
+    const focused = document.activeElement;
     keymapOperation.current = true;
     setEditing(true);
     setEditorMessage(null);
@@ -859,13 +909,21 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       }
       return false;
     } finally {
-      if (connection.current === session) { keymapOperation.current = false; setEditing(false); }
+      if (connection.current === session) {
+        keymapOperation.current = false;
+        setEditing(false);
+        if (focused instanceof HTMLElement && focused.closest(".binding-editor, .layer-tabs")) {
+          requestAnimationFrame(() => {
+            if (focused.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
+          });
+        }
+      }
     }
   };
 
   const saveOrDiscard = async (save: boolean) => {
     const session = connection.current;
-    if (!session || keymapOperation.current || editing || keymapBusy || studioUnlocked !== true) return false;
+    if (!session?.playground?.writable || keymapOperation.current || editing || keymapBusy || studioUnlocked !== true) return false;
     if (!save && !unsaved) {
       setDrafts([]);
       setNameDrafts({});
@@ -889,6 +947,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         throw new Error("変更を破棄できませんでした。");
       }
       setUnsaved(false);
+      setUnsavedKnown(true);
       setPreviousBindings({});
       setPreviousLayerNames({});
       if (!save) {
@@ -931,22 +990,46 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const pendingCount = drafts.length + Object.keys(nameDrafts).length;
   const invalidDrafts = drafts.filter(({ binding }) => !validBinding(binding, behaviorDetails[binding.behaviorId])).length +
     Object.values(nameDrafts).filter(name => !name.trim()).length;
-  const canWriteKeymap = keymap.status === "ready" && !editing && !keymapBusy && studioUnlocked === true;
+  const playground = connection.current?.playground;
+  const canWriteKeymap = !!playground?.writable && keymap.status === "ready" && !editing && !keymapBusy && studioUnlocked === true;
   const canAutoApply = canWriteKeymap && pendingCount > invalidDrafts && (!layerRename || dialogOpen) && !applyFailed;
   const canSaveKeymap = canWriteKeymap && unsaved && !pendingCount;
   const canDiscardKeymap = canWriteKeymap && (unsaved || pendingCount > 0);
   const keymapDraft = useMemo(() => ({ drafts, nameDrafts }), [drafts, nameDrafts]);
   useAutoApply(keymapDraft, canAutoApply, applyKeymapEdits);
   useSettingsEdit("keymap", {
-    label: "キーマップ", dirty: unsaved || pendingCount > 0 || keymapOperation.current, canSave: canSaveKeymap, canDiscard: canDiscardKeymap,
+    label: "キーマップ", dirty: !!playground?.writable && (unsaved || pendingCount > 0 || keymapOperation.current),
+    canSave: canSaveKeymap, canDiscard: canDiscardKeymap,
     save: () => saveOrDiscard(true), discard: () => saveOrDiscard(false),
   });
   const ati = useAtiDiagnostics(deviceName ? connection.current?.call ?? null : null, route === "#/setup/trackpad");
   const atiError = ati.sides.some(side => side.error);
   const trackpadBlocked = enabledSideHasAtiError(activationMask, ati.sides.map(side => side.error));
-
-  const serialAvailable =
-    typeof navigator !== "undefined" && "serial" in navigator;
+  useEffect(() => {
+    if (trackpadBlocked || menuOpen || route !== "#/trackpad/playground") void playground?.restore();
+  }, [trackpadBlocked, menuOpen, route, playground]);
+  const otherEdit = useSyncExternalStore(settingsRegistry.subscribe, () =>
+    [...settingsRegistry.edits].find(([id, edit]) => id !== "keymap" && edit.dirty)?.[1].label);
+  const layouts = keymap.status === "ready" ? keymap.physicalLayouts : null;
+  const preparationReason = playgroundStatus.phase !== "idle" ? null
+    : playground?.recovery.reason ?? (!canWriteKeymap || !unsavedKnown ? "キーマップと保存状態を確認できません。"
+    : !layouts?.layouts[layouts.activeLayoutIndex]?.keys.length ? "物理キー配置を確認できません。"
+    : pendingCount || layerRename || applyFailed ? "キーマップの編集を完了してください。"
+    : otherEdit ? `「${otherEdit}」の変更を先に保存してください。`
+    : !gestureSnapshot || gestureSnapshot.status ? "ジェスチャーの発動設定を取得できません。"
+    : null);
+  const canPrepare = () => !preparationReason && !!playground?.writable && connection.current?.playground === playground &&
+    !keymapOperation.current && !navigating && !menuOpen && !dialogOpen && !trackpadBlocked && route === "#/trackpad/playground";
+  const temporary: PlaygroundTemporary = {
+    ...playgroundStatus, reason: preparationReason, needsSave: unsaved && (playgroundStatus.phase === "idle" || playgroundStatus.phase === "saving"),
+    save: async () => canPrepare() && !!playground && unsaved && keymap.status === "ready" && playground.save(keymap.data),
+    prepare: async (layerId, side, captured) => {
+      if (!canPrepare() || !playground || unsaved || keymap.status !== "ready" || !activationPolicy || !gestureSnapshot || !layouts ||
+          !(activationPolicy.sideMask & side) || (peripheralConnection.status === "disconnected" && peripheralConnection.sideMask === side)) return null;
+      return playground.prepare(keymap.data, behaviorDetails, layerId, { layouts, policy: activationPolicy, gestures: gestureSnapshot, side }, captured);
+    },
+    restore: () => playground?.restore() ?? Promise.resolve(false),
+  };
 
   function stageLayerName(layer: Keymap["layers"][number], value: string) {
     setNameDrafts(previous => {
@@ -978,12 +1061,26 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     const draft = draftForEditor(layer, position);
     const editorBinding = draft?.binding ?? original;
     const layers = keymap.data.layers;
+    const baseline = previousBindings[`${layer.id}:${position}`] ?? original;
+    const changed = !equalBinding(editorBinding, baseline);
     const isGesture = position >= landsfallPhysicalKeyCount;
+    const describe = (binding: Binding) => {
+      const label = bindingLabel(binding, behaviorDetails[binding.behaviorId], layers);
+      return isGesture && label === "▽" ? "Transparent（通常マウスのみ）" : describeBinding(label);
+    };
     const choices = behaviorIds.filter(id => behaviorNames[id] !== "Gesture Scroll" ||
       isGesture || id === editorBinding.behaviorId);
     return (
-      <fieldset className="binding-editor" disabled={editing || keymapBusy || studioUnlocked !== true}>
+      <fieldset key={`${layer.id}:${position}`} className="binding-editor" disabled={!canWriteKeymap}>
         <legend>{title}</legend>
+        <div className="binding-preview">
+          {changed && <span>変更前：{describe(baseline)}</span>}
+          <strong>{draft && !validBinding(editorBinding, behaviorDetails[editorBinding.behaviorId])
+            ? "入力内容を確認してください" : describe(editorBinding)}</strong>
+          {changed && validBinding(baseline, behaviorDetails[baseline.behaviorId]) &&
+            <button className="text-button" type="button"
+              onClick={() => stageBinding(layer.id, position, original, baseline)}>この割り当てを元に戻す</button>}
+        </div>
         <label>動作
           <select value={editorBinding.behaviorId} onChange={(event) => void chooseBehavior(Number(event.target.value),
             binding => stageBinding(layer.id, position, original, binding))}>
@@ -996,7 +1093,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
           </select>
         </label>
         <div className="keymap-editor-row">
-          <BindingParameters detail={behaviorDetails[editorBinding.behaviorId]} binding={editorBinding}
+          <BindingParameters key={editorBinding.behaviorId} detail={behaviorDetails[editorBinding.behaviorId]} binding={editorBinding}
             layers={layers} onChange={(param, value) => {
               const next = { ...editorBinding, [param]: value };
               if (param === "param1") {
@@ -1006,7 +1103,6 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
               stageBinding(layer.id, position, original, next);
             }} />
         </div>
-        <p className="keymap-help">プレビュー: {bindingLabel(editorBinding, behaviorDetails[editorBinding.behaviorId], layers)}</p>
         {!!draft && !validBinding(editorBinding, behaviorDetails[editorBinding.behaviorId]) &&
           <p className="keymap-help" role="status">適用するには有効な値を入力してください。</p>}
       </fieldset>
@@ -1015,15 +1111,20 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
 
   function renderKeymapActions() {
     if (keymap.status !== "ready") return null;
+    const state = keymapBusy ? "キーマップを読み込み中…" : editing ? "キーボードに反映中…"
+      : pendingCount > 0 ? `未反映 ${pendingCount} 件`
+      : unsaved ? "一時反映済み・未保存" : unsavedKnown ? "未保存の変更なし" : "保存状態を確認できません";
     return (
       <div className="panel-actions">
-        <span role="status">{pendingCount > 0 ? `未反映 ${pendingCount} 件` : unsaved ? "未保存の変更あり" : "デバイスのキーマップ"}</span>
+        <span className="action-feedback" role="status">
+          <strong className={pendingCount || unsaved ? "pending-text" : undefined}>{state}</strong>
+          {invalidDrafts > 0 ? `${invalidDrafts} 件の入力を確認してください。`
+            : editorMessage ?? "保存・破棄は全レイヤーが対象です。"}
+        </span>
         <button className="primary-button" type="button" disabled={!canSaveKeymap}
           onClick={() => void saveOrDiscard(true)}>保存</button>
         <button className="secondary-button" type="button" disabled={!canDiscardKeymap}
           onClick={() => void saveOrDiscard(false)}>破棄</button>
-        {invalidDrafts > 0 && <p role="status" className="keymap-help">未反映のうち {invalidDrafts} 件に有効な値を入力してください。</p>}
-        {editorMessage && <p role="status" className="keymap-help">{editorMessage}</p>}
       </div>
     );
   }
@@ -1057,56 +1158,42 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     <div className="app-shell">
       {modal}
       <div className="app-messages">
-        {error && <p className="error" role="alert">{error}</p>}
-        {!serialAvailable && <p className="notice" role="status">このブラウザでは Web Serial を利用できません。デスクトップ版の Chrome または Edge で開いてください。</p>}
+        {playgroundStatus.phase === "blocked" && (!deviceName || studioUnlocked !== true || route !== "#/trackpad/playground" || trackpadBlocked) &&
+          <p className="error" role="alert">{playgroundStatus.message}</p>}
         {navigating && !dialogOpen && <p role="status">画面を切り替えています。キー試験の動作中は終了を確認します…</p>}
       </div>
-      {!deviceName && <main className="connection-gate" aria-label="接続案内">
-        <h1>接続してください</h1>
-        <p>USBケーブルでLandsFallのセントラル側を接続してください</p>
-        <button className="primary-button connect-button" type="button" disabled={!serialAvailable || isLoading || isClosing || closeFailed}
-          onClick={() => void connect()}>{isClosing ? "接続を終了中…" : isLoading ? "接続中…" : "USB で接続"}</button>
+      {!deviceName && <ConnectionGate isLoading={isLoading} isClosing={isClosing} closeFailed={closeFailed}
+        error={error} connect={connect} />}
+      {deviceName && studioUnlocked !== true && <main className="unlock-gate" aria-labelledby="unlock-title">
+        <div className="unlock-gate-content">
+          <div className="unlock-connection">
+            <span role="status">{deviceName} · USB 接続中</span>
+            <button className="secondary-button" type="button" disabled={trialBusy || navigating}
+              onClick={() => void disconnectManually()}>接続を解除</button>
+          </div>
+          {studioUnlocked === false ? <StudioUnlockGuide /> : <>
+            <h1 id="unlock-title" aria-live="polite">{error ? "ロック状態が不明です" : "Studio のロック状態を確認中…"}</h1>
+            {error && <p className="error" role="alert">{error}</p>}
+          </>}
+        </div>
       </main>}
-      {deviceName && studioUnlocked === false && <StudioUnlockGuide />}
-      {deviceName && studioUnlocked === null && <main className="connection-gate" role="status">Studio のロック状態を確認しています。</main>}
-      <div className={`app-body ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${menuOpen ? "mobile-menu-open" : ""}`} hidden={!deviceName || studioUnlocked !== true} inert={!deviceName || studioUnlocked !== true}>
-        <button type="button" className="menu-toggle secondary-button" aria-label="ナビゲーションを開閉"
-          aria-expanded={typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches ? menuOpen : !sidebarCollapsed}
-          aria-controls="app-navigation" onClick={() => {
-            if (window.matchMedia("(max-width: 760px)").matches) setMenuOpen(!menuOpen);
-            else setSidebarCollapsed(!sidebarCollapsed);
-          }}><MaterialIcon name="menu" />{atiError && <span className="ati-menu-badge" aria-label="トラックパッドセンサーエラーあり"><MaterialIcon name="warning" /></span>}</button>
-        <button className="exit-settings" type="button" aria-label="設定を終了する" disabled={trialBusy || navigating}
-          onClick={() => void disconnectManually()}><span className="exit-settings-label">設定を終了する</span><MaterialIcon name="close" className="exit-settings-icon" /></button>
-        <nav id="app-navigation" className={`app-navigation ${menuOpen ? "menu-open" : ""}`} aria-label="主な機能"
-          onKeyDown={(event) => { if (event.key === "Escape") { setMenuOpen(false); document.querySelector<HTMLButtonElement>(".menu-toggle")?.focus(); } }}>
-          <a className="sidebar-brand" href="#/keymap" aria-label="LandsFall Harbour キーボード"
-            onClick={(event) => { event.preventDefault(); navigate("#/keymap"); }}><BrandLockup /></a>
-          <p className="sidebar-status" role="status">{deviceName} · USB 接続</p>
-          {([
-            ["#/keymap", "キーボード", "keyboard"], ["#/trackpad/feel", "トラックパッド", "tune"],
-            ["#/setup/keys", "初期設定", "checklist"],
-            ["#/diagnostics", "開発者向け診断", "code"],
-          ] as const).map(([target, label, icon]) => <div key={target}>
-            {target === "#/diagnostics" && <p className="nav-group-label">開発者向け</p>}
-            <a href={target} aria-current={(target === "#/keymap" ? route === "#/keymap" || route === "#/keyboard/default-layer" : target === "#/trackpad/feel" ? route.startsWith("#/trackpad/") : target === "#/setup/keys" ? route.startsWith("#/setup/") : route === target) ? "page" : undefined}
-              onClick={(event) => { event.preventDefault(); navigate(target); }}><MaterialIcon name={icon} className="nav-icon" /><span>{label}</span>{target === "#/setup/keys" && atiError && <span className="ati-badge" role="img" aria-label="トラックパッドセンサーエラーあり"><MaterialIcon name="warning" /></span>}</a>
-          </div>)}
-          <p className="nav-caption">LANDSFALL HARBOUR<br />EARLY ACCESS · 0.1</p>
-        </nav>
-        <main ref={workspace} className="workspace" aria-busy={navigating} inert={menuOpen}>
+      <div className="app-body" hidden={!deviceName || studioUnlocked !== true} inert={!deviceName || studioUnlocked !== true}>
+        {deviceName && studioUnlocked === true && <HarbourNavigation
+          route={route} navigate={navigate} narrow={narrow} menuOpen={menuOpen} setMenuOpen={setMenuOpen}
+          deviceName={deviceName} peripheral={peripheralConnection} busy={trialBusy || navigating || dialogOpen}
+          trialRunning={trialBusy || trialSuppressed || !!playground?.active} disconnect={() => void disconnectManually()} registry={settingsRegistry}
+          gestureDirty={gestureSettingsDirty || layersWithUnsavedGestures.size > 0} atiError={atiError} />}
+        <main className="workspace" aria-busy={navigating} inert={menuOpen}>
         <div className="screen tabbed-workspace" hidden={route !== "#/keymap" && route !== "#/keyboard/default-layer"}>
-          <WorkspaceTabs label="キーボード設定の種類" route={route} navigate={navigate}
-            tabs={[{ route: "#/keymap", label: "キーマップ" }, { route: "#/keyboard/default-layer", label: "デフォルトレイヤー" }]} />
         <div className="tab-content" hidden={route !== "#/keymap"}>
         <section className="panel keymap-panel" aria-label="キーマップ">
           {keymap.status === "ready" && (
                 <div className="layer-tabs" role="group" aria-label="表示するレイヤー">
                   {keymap.data.layers.map((layer, index) => {
-                    const label = nameDrafts[layer.id]?.trim() || layer.name || `レイヤー ${index}`;
+                    const label = nameDrafts[layer.id]?.trim() || layer.name || `レイヤー ${layer.id}`;
                     const hasUnsavedName = Object.hasOwn(nameDrafts, layer.id) || Object.hasOwn(previousLayerNames, layer.id);
                     const hasUnsavedChanges = hasUnsavedName || layersWithUnsavedKeys.has(layer.id);
-                    const unsavedLabel = `${label}（未保存の変更あり）`;
+                    const unsavedLabel = `L${layer.id} · ${label}（未保存の変更あり）`;
                     const renaming = layerRename?.layerId === layer.id;
                     const selectLayer = () => {
                       if (selectedLayer !== index) setSelectedPosition(null);
@@ -1129,7 +1216,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
                               aria-label={hasUnsavedChanges ? unsavedLabel : undefined}
                               title={hasUnsavedChanges ? unsavedLabel : undefined}
                               disabled={editing} onClick={selectLayer}>
-                              {label}
+                              <span className="layer-id">L{layer.id}</span>{label}
                               {hasUnsavedChanges && <MaterialIcon name="circle" className="layer-tab-unsaved" />}
                             </button>}
                         {renaming && hasUnsavedChanges && <MaterialIcon name="circle" className="layer-tab-unsaved" />}
@@ -1168,71 +1255,41 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
               <div className="keymap-body">
                 {(() => {
                   const layer = keymap.data.layers[selectedLayer] ?? keymap.data.layers[0];
-                  const layerDrafts = new Map(drafts.filter(draft => draft.layerId === layer.id)
-                    .map(draft => [draft.keyPosition, draft.binding]));
                   const layoutIndex = keymap.physicalLayouts?.activeLayoutIndex ?? -1;
                   const layout = keymap.physicalLayouts?.layouts[layoutIndex];
-                  const bindingCount = layer.bindings.length;
-                  const physicalCount = hasGestureBindings(bindingCount) ? landsfallPhysicalKeyCount : bindingCount;
-                  const physicalKeys = layout &&
-                    (layout.keys.length === bindingCount || layout.keys.length === physicalCount)
-                    ? layout.keys.slice(0, physicalCount) : [];
-                  const maxX = Math.max(...physicalKeys.map(key => key.x + key.width));
-                  const maxY = Math.max(...physicalKeys.map(key => key.y + key.height));
+                  const physicalCount = physicalKeyCount(layer.bindings.length, layout?.keys.length ?? 0);
+                  const layerLabel = nameDrafts[layer.id]?.trim() || layer.name || `レイヤー ${layer.id}`;
                   return (
                     <div className="keymap-layout">
-                      <p className="key-legend">● 単押し　 ▬ 長押し　 ▽ 下のレイヤーを使用
-                        {layersWithUnsavedKeys.size > 0 &&
-                          <span className="key-unsaved-legend">破線枠は未保存のキー</span>}
-                      </p>
-                      {layout && physicalKeys.length > 0 ? (
-                        <>
-                          <p className="keymap-help">物理配置: {layout.name}</p>
-                          <div className="keymap-layout-scroll" tabIndex={0} role="region" aria-label="物理キー配置">
-                            <div className="physical-layout" style={{ aspectRatio: `${maxX} / ${maxY}` }}>
-                              {physicalKeys.map((key, index) => {
-                                const draft = layerDrafts.get(index);
-                                const binding = draft ?? layer.bindings[index];
-                                const detail = behaviorDetails[binding.behaviorId];
-                                const fullLabel = bindingLabel(binding, detail, keymap.data.layers);
-                                const accessibleLabel = fullLabel.replace("● ", "単押し ").replace("  ▬ ", "、長押し ").replace(/^▽$/, "下のレイヤーを使用");
-                                const changed = !!previousBindings[`${layer.id}:${index}`];
-                                const editStatus = draft ? "（未反映・未保存）" : changed ? "（未保存）" : "";
-                                return (
-                                  <button
-                                    type="button"
-                                    className={draft || changed ? "physical-key unsaved" : "physical-key"}
-                                    key={index}
-                                    aria-label={accessibleLabel + editStatus}
-                                    aria-pressed={selectedPosition === index}
-                                    disabled={editing}
-                                    onClick={() => {
-                                      setSelectedPosition(index);
-                                      requestAnimationFrame(() => document.querySelector(".keymap-panel .binding-editor")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
-                                    }}
-                                    style={{
-                                      left: `${(key.x / maxX) * 100}%`,
-                                      top: `${(key.y / maxY) * 100}%`,
-                                      width: `${(key.width / maxX) * 100}%`,
-                                      height: `${(key.height / maxY) * 100}%`,
-                                      transform: `rotate(${key.r / 100}deg)`,
-                                      transformOrigin: `${((key.rx - key.x) / key.width) * 100}% ${((key.ry - key.y) / key.height) * 100}%`,
-                                    }}
-                                    title={fullLabel + editStatus}
-                                  >
-                                    <strong aria-hidden="true"><KeyBindingLegend label={bindingLabel(binding, detail, keymap.data.layers, true)} /></strong>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </>
-                      ) : (
-                        <p className="keymap-help">物理キー配置を取得できないため、キー配置を表示できません。</p>
+                      {layout && physicalCount > 0 ? <>
+                        <KeymapExplorer layers={keymap.data.layers} layer={layer} label={layerLabel} layout={layout}
+                          details={behaviorDetails} drafts={drafts} previous={previousBindings} selected={selectedPosition}
+                          disabled={editing} busy={keymapBusy || navigating || dialogOpen || !!layerRename}
+                          onSelect={setSelectedPosition} onJump={(index, position) => {
+                            setSelectedLayer(index);
+                            setSelectedPosition(position);
+                          }} />
+                        <p className="key-legend">● 単押し　 ▬ 長押し　 ▽ 下のレイヤーを使用　 — 動作なし
+                          {layersWithUnsavedKeys.size > 0 &&
+                            <span className="key-unsaved-legend">破線枠は未保存のキー</span>}
+                        </p>
+                        <p className="keymap-help" id="keymap-navigation">
+                          キーをクリックするか、矢印キーで移動して Enter で編集します。
+                        </p>
+                      </> : (
+                        <p className="keymap-help">物理キー配置を取得できません。画面上でキーを編集するには、配置情報に対応したファームウェアが必要です。</p>
                       )}
                       {layer.bindings.length === 0 && <p className="keymap-message">このレイヤーにはキー割り当てがありません。</p>}
-                      {selectedPosition !== null && <div className="keymap-editor">
-                        {renderBindingEditor(layer, selectedPosition)}
+                      {selectedPosition !== null ? <div className="keymap-editor">
+                        {renderBindingEditor(layer, selectedPosition, `L${layer.id} · ${layerLabel} のキー割り当て`)}
+                        <button type="button" className="text-button return-to-keys" onClick={() => {
+                          document.querySelector<HTMLButtonElement>(".keymap-layout-scroll [aria-pressed=true]")?.focus();
+                        }}>キー配置に戻る</button>
+                      </div> : physicalCount > 0 && <div className="keymap-editor empty-editor">
+                        <MaterialIcon name="keyboard" />
+                        <h3>変更するキーを選択</h3>
+                        <p>キーを選ぶと、ここで動作や修飾キーを変更できます。</p>
+                        <p>変更は自動で一時反映されます。キーボードに残すには「保存」を押してください。</p>
                       </div>}
                     </div>
                   );
@@ -1254,18 +1311,15 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         </div>
         </div>
         <div className="screen tabbed-workspace" hidden={!route.startsWith("#/setup/")}>
-          <WorkspaceTabs label="初期設定の種類" route={route} navigate={navigate}
-            tabs={[{ route: "#/setup/keys", label: "キーの反応確認" }, { route: "#/setup/trackpad", label: "トラックパッドの確認", warning: atiError ? "トラックパッドセンサーエラーあり" : undefined }]} />
         <div className="tab-content" hidden={route !== "#/setup/keys"}>
         <section className="panel key-trial-panel" aria-label="キーの反応確認">
           <ScrollRegion>
-          <PeripheralConnectionStatus status={peripheralConnection.status} />
+          <PeripheralConnectionStatus connection={peripheralConnection} />
           <p role="status" className="keymap-help">{trialStatus}</p>
           {!trialReady && !trialBusy && <button type="button" className="secondary-button" onClick={() => { if (connection.current) void discoverTrial(connection.current); }}>再試行</button>}
-          {trialSuppressed && <p className="notice">各キーを押してください。反応したキーにチェックが付きます。通信が途絶えた場合はファームウェアのリース期限でキー出力が復帰します。</p>}
+          {trialSuppressed && <p className="notice">各キーを押してください。反応したキーにチェックが付きます。通信が途絶えると、一定時間後にキー入力が復帰します。</p>}
           {trialReady && trialSupportsSuppression && !trialSuppressesBehaviors &&
             <p className="keymap-help">このファームウェアでは、レイヤー切り替えや電源オフなどのキー割り当ては確認中も実行されます。</p>}
-          <p>反応しないキーがある場合は、サポートまでお問い合わせください。</p>
           {(() => {
             const layouts = keymap.status === "ready" ? keymap.physicalLayouts : null;
             const index = layouts?.activeLayoutIndex ?? -1;
@@ -1296,26 +1350,31 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
               </div>}
             </div> : <p className="keymap-help">物理キー配置を取得できない場合は、キーの反応を確認できません。</p>;
           })()}
+          <p className="keymap-help">反応しないキーがある場合は、サポートまでお問い合わせください。</p>
           </ScrollRegion>
+          {trialSuppressed && <div className="panel-actions trial-actions">
+            <span role="status" aria-atomic="true">確認済み <strong>{trialPressed.length} / {landsfallPhysicalKeyCount}</strong> キー</span>
+            <button type="button" className="primary-button" disabled={trialBusy || navigating}
+              onClick={() => void stopTrial()}>確認を終了して入力に戻る</button>
+          </div>}
         </section>
         </div>
         <div className="tab-content" hidden={route !== "#/setup/trackpad"}>
           <section className="panel" aria-label="トラックパッドの確認">
             <ScrollRegion>
-              <PeripheralConnectionStatus status={peripheralConnection.status} showDisconnected={peripheralTrackpadSelected} />
+              <PeripheralConnectionStatus connection={peripheralConnection} showDisconnected={peripheralTrackpadSelected} />
               <SetupTrackpad sides={ati.sides} mask={activationMask} refresh={ati.refresh} layouts={keymap.status === "ready" ? keymap.physicalLayouts : null} />
             </ScrollRegion>
           </section>
         </div>
         </div>
         <div className="screen tabbed-workspace" hidden={!route.startsWith("#/trackpad/")}>
-          {trackpadBlocked && route !== "#/trackpad/gestures" ? <section className="panel trackpad-error-gate" aria-labelledby="trackpad-error-title">
+          {trackpadBlocked && route !== "#/trackpad/gestures" && <section className="panel trackpad-error-gate" aria-labelledby="trackpad-error-title">
             <h2 id="trackpad-error-title">トラックパッドセンサーにエラーがあります</h2>
             <p>初期設定でセンサーの状態を確認してください。</p>
             <button type="button" className="primary-button" onClick={() => navigate("#/setup/trackpad")}>確認する</button>
             <button type="button" className="secondary-button" onClick={() => navigate("#/trackpad/gestures")}>ジェスチャー設定</button>
-          </section> : <WorkspaceTabs label="トラックパッド設定の種類" route={route} navigate={navigate}
-            tabs={[{ route: "#/trackpad/feel", label: "操作感" }, { route: "#/trackpad/activation", label: "有効レイヤー" }, { route: "#/trackpad/gestures", label: "ジェスチャー", unsaved: gestureSettingsDirty || layersWithUnsavedGestures.size > 0 }, { route: "#/trackpad/playground", label: "試遊" }]} />}
+          </section>}
           <div className="tab-content" hidden={trackpadBlocked || route !== "#/trackpad/feel"}>
             <TrackpadSettingsPanel callRpc={deviceName ? connection.current?.call ?? null : null}
               studioUnlocked={studioUnlocked} active={!trackpadBlocked && route === "#/trackpad/feel"} />
@@ -1330,12 +1389,12 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
             <section className="panel trackpad-gesture-panel" aria-label="ジェスチャー">
               <ScrollRegion>
                 {gestureLayer && keymap.status === "ready" ?
-                  <label className="gesture-layer-picker">レイヤー
+                  <label className="gesture-layer-picker">キー割り当てを編集するレイヤー
                     <select value={gestureLayer.id} disabled={editing} onChange={event => {
                       setGestureLayerId(Number(event.target.value)); setGesturePosition(null);
                     }}>
                       {gestureLayers.map(layer => <option key={layer.id} value={layer.id}>
-                        {layer.name || `レイヤー ${keymap.data.layers.indexOf(layer)}`}
+                        L{layer.id} · {layer.name || `レイヤー ${keymap.data.layers.indexOf(layer)}`}
                         {layersWithUnsavedGestures.has(layer.id) && "（未保存の割り当てあり）"}
                       </option>)}
                     </select>
@@ -1345,7 +1404,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
                       ? "ジェスチャーの割り当てを読み込んでいます。"
                       : !layersWithGestureBindings.length ? "このキーマップからジェスチャーの割り当てを取得できませんでした。"
                       : !activationPolicy ? "トラックパッドの有効レイヤーを確認できません。"
-                      : !activationPolicy.layerIds.length ? "「有効レイヤー」タブで、トラックパッドを有効にするレイヤーを設定してください。"
+                      : !activationPolicy.layerIds.length ? "「有効レイヤー」で、トラックパッドを有効にするレイヤーを設定してください。"
                       : "有効レイヤーにジェスチャーの割り当てがありません。"}
                     {keymap.status === "error" && <button className="secondary-button" type="button" onClick={() => {
                       const session = connection.current;
@@ -1353,7 +1412,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
                     }}>再読み込み</button>}
                   </p>}
                 <GestureSettingsPanel callRpc={deviceName && (gestureSettingsAvailable || gestureSettingsSupported) ? connection.current?.call ?? null : null}
-                  unlocked={studioUnlocked === true} onSupported={setGestureSettingsSupported} onDirty={setGestureSettingsDirty}
+                  unlocked={studioUnlocked === true} onSnapshot={setGestureSnapshot} view={padView} onDirty={setGestureSettingsDirty}
                   layouts={keymap.status === "ready" ? keymap.physicalLayouts : null} sideMask={activationMask}
                   showDiagram={!!gestureLayer} showExtended={showExtendedGestures} showRotation={showRotationGesture} tipTapBindingCount={showTipTap ? gestureBindingCount : 0} selected={selectedGesture}
                   onSelect={position => {
@@ -1364,7 +1423,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
                       const editor = document.querySelector(".gesture-selected-settings");
                       const diagram = document.querySelector(".gesture-region-editor");
                       if (editor && diagram && editor.getBoundingClientRect().left < diagram.getBoundingClientRect().right) {
-                        editor.scrollIntoView({ block: "nearest" });
+                        editor.scrollIntoView({ block: "start" });
                       }
                     });
                   }}
@@ -1372,20 +1431,26 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
                   canHoldTipTap={position => {
                     const binding = gestureLayer &&
                       (draftForEditor(gestureLayer, position)?.binding ?? gestureLayer.bindings[position]);
-                    if (!binding || behaviorNames[binding.behaviorId] !== "Key Press") return false;
-                    const key = binding.param1 & 0xffff;
-                    const page = (binding.param1 >>> 16) & 0xff;
-                    const modifierKey = (page === 0 || page === 7) && key >= 0xe0 && key <= 0xe7;
-                    return (binding.param1 >>> 24) !== 0 && key !== 0 && !modifierKey;
+                    return !!binding && tipTapCanHold(binding, behaviorNames[binding.behaviorId]);
                   }}
                   renderBindingEditor={(position, heading) => gestureLayer
                     ? renderBindingEditor(gestureLayer, position, heading) : null} />
               </ScrollRegion>
-              <GestureSettingsActions visible={selectedGesture !== null} pendingKeymap={pendingCount}
+              <GestureSettingsActions visible={!!gestureLayer || gestureSettingsSupported} pendingKeymap={pendingCount}
                 invalidKeymap={invalidDrafts} keymapMessage={editorMessage} />
             </section>
           </div>
-          <div className="tab-content" hidden={trackpadBlocked || route !== "#/trackpad/playground"}><PointerPlayground /></div>
+          <div className="tab-content" hidden={trackpadBlocked || route !== "#/trackpad/playground"}>
+            {!trackpadBlocked && route === "#/trackpad/playground" && deviceName && studioUnlocked === true &&
+              <Suspense fallback={<p role="status">深海観測室を読み込んでいます…</p>}><PointerPlayground
+              active={!navigating && !menuOpen && !dialogOpen && !isClosing}
+              temporary={temporary}
+              status={keymap.status} layers={keymap.status === "ready" ? keymap.data.layers : []}
+              details={behaviorDetails} policy={activationPolicy} view={padView} peripheral={peripheralConnection}
+              snapshot={gestureSnapshot?.status === 0 ? gestureSnapshot : null}
+              openSettings={() => navigate("#/trackpad/gestures")}
+              openActivation={() => navigate("#/trackpad/activation")} /></Suspense>}
+          </div>
         </div>
         <div className="screen" hidden={route !== "#/diagnostics"}>
           <DeveloperPanel callRpc={deviceName ? connection.current?.call ?? null : null} studioUnlocked={studioUnlocked} active={route === "#/diagnostics"} />

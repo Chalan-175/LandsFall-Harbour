@@ -16,6 +16,7 @@ export function canEditSettings(edit: SettingsEdit, choice: SettingsEditChoice) 
 
 export async function runSettingsEdits(
   edits: ReadonlyMap<string, SettingsEdit>, ids: readonly string[], choice: SettingsEditChoice,
+  current: () => boolean = () => true,
 ) {
   const pending = ids.flatMap(id => {
     const edit = edits.get(id);
@@ -25,6 +26,7 @@ export async function runSettingsEdits(
   const blocked = pending.find(edit => !edit.ready);
   if (blocked) return { completed, failed: blocked.label };
   for (const { id, label } of pending) {
+    if (!current()) return { completed, failed: label };
     const edit = edits.get(id);
     if (edit && !edit.dirty) continue;
     try {

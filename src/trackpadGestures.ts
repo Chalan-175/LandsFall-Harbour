@@ -133,3 +133,28 @@ export function gestureDirectionName(position: number, mirrored: boolean) {
 export function enabledGesturePads(mask: number | null) {
   return (["左", "右"] as const).filter((_, index) => ((mask ?? 0) & (1 << index)) !== 0);
 }
+
+// The name picker and the diagram-less fallback must offer exactly the
+// assignments supported by this keymap and firmware, including legacy TipTap.
+export function gestureTargets({ showRotation, showExtended, threeFingerDrag, mirrored, tipTapBindingCount }: {
+  showRotation: boolean; showExtended: boolean; threeFingerDrag: boolean; mirrored: boolean; tipTapBindingCount: number;
+}) {
+  const targets: { positions: readonly number[]; name: string }[] = [];
+  const end = showRotation ? rotationGestureBindingCount : showExtended ? extendedGestureBindingCount : 58;
+  for (let position = landsfallPhysicalKeyCount; position < end; position++) {
+    if (threeFingerDrag && position < 54) {
+      if (position === landsfallPhysicalKeyCount) {
+        targets.push({ positions: gestureGroups[0].gestures.map(item => item.position), name: "3本指ドラッグ" });
+      }
+      continue;
+    }
+    const positions = gesturePair(position);
+    if (positions[0] === position) targets.push({ positions, name: gesturePairName(position, mirrored) });
+  }
+  for (const positions of tipTapPositions) {
+    if (positions[0] >= tipTapBindingCount) continue;
+    targets.push({ positions, name: tipTapBindingCount === directionalTipTapBindingCount
+      ? gesturePairName(positions[0], mirrored) : "TipTap" });
+  }
+  return targets;
+}

@@ -104,8 +104,7 @@ export default function HostBaseLayerPanel({ callRpc, studioUnlocked, layers }: 
     return `レイヤー${id}${name ? ` · ${name}` : ""}`;
   };
   return <section className="host-base-layer-panel" aria-label="接続先ごとのベースレイヤー">
-    <p className="keymap-help">既定はレイヤー0です。キーマップは全接続先で共有し、使用開始時のベースを0・1から指定します。トラックパッドの操作感とは別に保存します。</p>
-    <p role="status" className="settings-status">{status}</p>
+    <p className="keymap-help">接続先ごとに最初に使うレイヤーを選びます。既定はレイヤー 0 です。キーマップの内容は全接続先で共通です。</p>
     {caps && state && <>
       <div className="profile-controls">
         <label>設定する接続先<select aria-label="ベースレイヤーの設定先" value={profileId} disabled={busy || dirty}
@@ -117,16 +116,22 @@ export default function HostBaseLayerPanel({ callRpc, studioUnlocked, layers }: 
           {!caps.baseLayerIds.includes(draft) && <option value={draft}>{layerLabel(draft)}（現在利用不可）</option>}
           {caps.baseLayerIds.map(id => <option key={id} value={id}>{layerLabel(id)}</option>)}
         </select></label>
-        <button type="button" className="primary-button" disabled={!canSave} onClick={() => void save()}>保存</button>
+        <button type="button" className="primary-button" disabled={!canSave} onClick={() => void save()}>{trackpadProfileLabel(profileId)} 用に保存</button>
         <button type="button" className="secondary-button" disabled={!dirty || busy} onClick={() => void discard()}>破棄</button>
       </div>
-      <p className="keymap-help">保存値: {layerLabel(state.savedBaseLayerId)} · 取得時の使用先: {trackpadProfileLabel(state.runtimeProfileId)} · 有効なベース: {layerLabel(state.actualBaseLayerId)}</p>
+      <div className="settings-device-state">
+        <span><strong>{trackpadProfileLabel(profileId)} の保存値:</strong> {layerLabel(state.savedBaseLayerId)}</span>
+        <span><strong>取得時の使用先:</strong> {trackpadProfileLabel(state.runtimeProfileId)} · {layerLabel(state.actualBaseLayerId)}</span>
+      </div>
       {!state.savedLayerAvailable && <p className="notice">保存済みレイヤーを利用できないため、使用時はレイヤー0へ戻します。</p>}
       {!state.ready && <p className="notice">キーボードの設定初期化が完了していません。しばらくしてから再読み込みしてください。</p>}
       {state.applyError !== 0 && <p className="error" role="alert">ベースレイヤーの適用に失敗しています（{state.applyError}）。</p>}
-      {dirty && <p className="notice">未保存の変更があります。保存または破棄してから接続先を切り替えてください。ベースレイヤーは保存時に反映します。</p>}
+      <p className="keymap-help">ベースレイヤーは保存時に反映します。トラックパッドの操作感とは別に保存します。</p>
       {studioUnlocked !== true && <p className="keymap-help">保存にはStudioのロック解除が必要です。</p>}
     </>}
+    <p role="status" className={dirty || stale ? "notice" : "settings-status"}>
+      {dirty && !stale ? `${trackpadProfileLabel(profileId)} 用の変更が未保存です。保存または破棄してから接続先を切り替えてください。` : status}
+    </p>
     {callRpc && <button type="button" className="secondary-button" disabled={busy || (dirty && !stale)} onClick={() => setRetry(value => value + 1)}>ベースレイヤー設定を再読み込み</button>}
   </section>;
 }

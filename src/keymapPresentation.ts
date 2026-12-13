@@ -95,3 +95,29 @@ export function defaultParameter(options:Parameter[], layers:{id:number}[]):numb
  const p=options[0];
  return p?.constant ?? p?.range?.min ?? (p?.layerId ? layers[0]?.id ?? 0 : p?.hidUsage ? (p.hidUsage.keyboardMax>=4 ? 0x70004 : 0xc0000) : 0);
 }
+
+/** Expand keycap notation where there is room for words. */
+export function describeBinding(label: string): string {
+  if (label === "▽") return "下のレイヤーを使用";
+  if (label === "—") return "動作なし";
+  return label.replace(/^● /, "単押し ").replace("  ▬ ", "、長押し ");
+}
+
+const searchAliases: Record<string, string> = {
+  Enter: "改行 エンター return", Space: "空白 スペース", Backspace: "削除", Delete: "削除",
+  "→": "矢印 右 right", "←": "矢印 左 left", "↑": "矢印 上 up", "↓": "矢印 下 down",
+  "L GUI": "command cmd win ⌘ 左", "R GUI": "command cmd win ⌘ 右",
+  "L Alt": "option ⌥ 左", "R Alt": "option ⌥ 右",
+  "Volume +": "音量 上げる", "Volume −": "音量 下げる", Mute: "消音 ミュート",
+  "Brightness +": "輝度 明るさ 上げる", "Brightness −": "輝度 明るさ 下げる",
+  "Next track": "次の曲", "Previous track": "前の曲", "Play / Pause": "再生 一時停止", Stop: "停止",
+};
+
+function searchText(text: string) {
+  return text.normalize("NFKC").toLowerCase().replaceAll("−", "-").replace(/\s/g, "");
+}
+
+export function matchesKeySearch(label: string, query: string) {
+  const term = searchText(query);
+  return [label, compactKeys[label], searchAliases[label]].some(value => value && searchText(value).includes(term));
+}

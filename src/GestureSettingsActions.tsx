@@ -39,13 +39,24 @@ export default function GestureSettingsActions({ visible, pendingKeymap, invalid
   }
 
   if (!visible && !pending.length && !busy) return null;
+  const canSave = ready("save");
+  const acknowledgedKeymap = canSave && !registry?.edits.get("gesture-settings")?.dirty;
+  const feedback = invalidKeymap > 0 ? `${invalidKeymap} 件の入力を確認してください。`
+    : result?.text && (result.failed || !pending.length) ? result.text
+    : keymapMessage && pendingKeymap ? keymapMessage
+    : pending.length ? `対象：${pending.map(edit => edit.label).join("、")}${canSave ? "。保存すると再起動後も残ります。" : ""}`
+    : "発動設定と全レイヤーのキー割り当てが対象です。";
   return <div className="panel-actions" aria-label="ジェスチャーの変更">
-    <span role="status">{busy ? "処理中…" : pendingKeymap ? `キーマップの未反映 ${pendingKeymap} 件` :
-      pending.length ? "未保存の変更あり" : "保存済み"}</span>
-    <button type="button" className="primary-button" disabled={busy || !ready("save")} onClick={() => void run("save")}>保存</button>
+    <span className="action-feedback" role="status">
+      <strong className={pending.length ? "pending-text" : undefined}>
+        {busy ? "処理中…" : pendingKeymap ? `キーマップの未反映 ${pendingKeymap} 件` :
+          acknowledgedKeymap ? "本体に反映済み・未保存" : pending.length ? "未保存の変更あり" : "未保存の変更なし"}
+      </strong>
+      <span className={invalidKeymap || result?.failed ? "error-text" : undefined}>{feedback}</span>
+    </span>
+    <button type="button" className="primary-button" disabled={busy || !canSave} onClick={() => void run("save")}>保存</button>
     <button type="button" className="secondary-button" disabled={busy || !ready("discard")} onClick={() => void run("discard")}>破棄</button>
-    {invalidKeymap > 0 && <p role="status" className="keymap-help">未反映のうち {invalidKeymap} 件に有効な値を入力してください。</p>}
-    {result?.text && (result.failed || !pending.length) && <p role={result.failed ? "alert" : "status"} className="keymap-help">{result.text}</p>}
-    {keymapMessage && (!result || result.failed) && <p role="status" className="keymap-help">{keymapMessage}</p>}
+    {pending.length > 0 && keymapMessage && keymapMessage !== feedback && (!result || result.failed) &&
+      <p role="status" className="keymap-help">{keymapMessage}</p>}
   </div>;
 }

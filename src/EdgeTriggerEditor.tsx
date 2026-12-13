@@ -43,14 +43,14 @@ export default function EdgeTriggerEditor({ label, vertical, value, disabled, on
           }} onPointerMove={resize} />}
       </div>
       <div className="gesture-region-fields edge-trigger-fields">
-        <label>発動距離 <output>{value.travel / 2} mm</output>
+        <label>発動距離 <span aria-hidden="true">{value.travel / 2} mm</span>
           <input type="range" min={edgeTravelMin} max={edgeTravelMax} value={value.travel} disabled={disabled}
             aria-valuetext={`${value.travel / 2} mm`} onChange={event => {
               const travel = event.currentTarget.valueAsNumber;
               onChange({ travel, cross: Math.min(value.cross, travel) });
             }} />
         </label>
-        <label>発動距離での許容ずれ <output>{value.cross / 2} mm</output>
+        <label>発動距離での許容ずれ <span aria-hidden="true">{value.cross / 2} mm</span>
           <input type="range" min={edgeCrossMin} max={value.travel} value={value.cross} disabled={disabled}
             aria-valuetext={`${value.cross / 2} mm`} onChange={event => onChange({ ...value,
               cross: event.currentTarget.valueAsNumber })} />
