@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { createNavigationGate, parseRoute } from "./navigation";
 import type { HarbourRoute } from "./navigation";
 
-export function useHarbourNavigation(beforeNavigate: () => Promise<void | boolean>) {
+export function useHarbourNavigation(beforeNavigate: () => Promise<void | boolean>, visible: boolean) {
   const [route, setRoute] = useState<HarbourRoute>(() => parseRoute(window.location.hash));
   const [menuOpen, setMenuOpen] = useState(false);
+  const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 760px)").matches);
+  const menuWasOpen = useRef(false);
+  const previousRoute = useRef(route);
   const [navigating, setNavigating] = useState(false);
-  const workspace = useRef<HTMLElement>(null);
   const before = useRef(beforeNavigate);
   before.current = beforeNavigate;
   const historyIndex = useRef<number>(window.history.state?.harbourIndex ?? 0);
@@ -42,20 +44,38 @@ export function useHarbourNavigation(beforeNavigate: () => Promise<void | boolea
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
   useEffect(() => {
-    const narrow = window.matchMedia("(max-width: 760px)");
-    const onChange = () => { if (!narrow.matches) setMenuOpen(false); };
-    narrow.addEventListener("change", onChange);
-    return () => narrow.removeEventListener("change", onChange);
+    const query = window.matchMedia("(max-width: 760px)");
+    const onChange = () => {
+      setNarrow(query.matches);
+      if (!query.matches) setMenuOpen(false);
+    };
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
   }, []);
   useEffect(() => {
-    if (menuOpen) return;
-    const screen = workspace.current?.querySelector(".screen:not([hidden])");
-    const tab = screen?.querySelector<HTMLElement>('.workspace-tabs [aria-current="page"], .workspace-tabs [aria-pressed="true"]');
-    if (tab) tab.focus();
-    else {
-      const heading = screen?.querySelector<HTMLElement>("h2");
-      if (heading) { heading.tabIndex = -1; heading.focus(); }
+    if (!visible) { setMenuOpen(false); return; }
+    const dismissed = menuWasOpen.current && !menuOpen && previousRoute.current === route;
+    menuWasOpen.current = menuOpen;
+    previousRoute.current = route;
+    if (menuOpen) {
+      document.querySelector<HTMLElement>('#app-navigation [aria-current="page"]')?.focus();
+      const close = (event: KeyboardEvent) => {
+        if (event.key === "Escape" && !document.querySelector("dialog[open]")) setMenuOpen(false);
+      };
+      window.addEventListener("keydown", close);
+      return () => window.removeEventListener("keydown", close);
     }
-  }, [route, menuOpen]);
-  return { route, menuOpen, setMenuOpen, navigating, workspace, navigate };
+    if (dismissed) {
+      document.querySelector<HTMLButtonElement>(".menu-toggle")?.focus();
+      return;
+    }
+    document.querySelector<HTMLElement>(".workspace-title")?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('#app-navigation [aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [route, menuOpen, visible]);
+  useEffect(() => {
+    if (visible && narrow && !menuOpen) {
+      document.querySelector('.workspace-toolbar [aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [route, visible, narrow, menuOpen]);
+  return { route, narrow, menuOpen, setMenuOpen, navigating, navigate };
 }

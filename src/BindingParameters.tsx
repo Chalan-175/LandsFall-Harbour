@@ -1,6 +1,6 @@
-import { useId } from "react";
+import { useId, useRef, useState } from "react";
 import type { GetBehaviorDetailsResponse as Detail } from "@zmkfirmware/zmk-studio-ts-client/behaviors";
-import { keycodes, modifiers, parameters, parameterLabel } from "./keymapPresentation";
+import { keycodes, matchesKeySearch, modifiers, parameters, parameterLabel } from "./keymapPresentation";
 
 type Choice = { value: number; label: string };
 type Props = {
@@ -10,6 +10,41 @@ type Props = {
   onChange: (param: "param1" | "param2", value: number) => void;
 };
 const modifierChoices = modifiers.map((label, index) => ({ label, value: 1 << index }));
+
+function KeyChoice({ label, choices, value, currentLabel, onChange }: {
+  label: string; choices: Choice[]; value: number; currentLabel: string; onChange: (value: number) => void;
+}) {
+  const id = useId();
+  const [query, setQuery] = useState<string | null>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const filtered = query ? choices.filter(option => matchesKeySearch(option.label, query)) : choices;
+  return <div className="key-choice">
+    <div>
+      <label htmlFor={id}>{label}</label>
+      <button className="text-button" type="button" ref={toggle} aria-expanded={query !== null}
+        onClick={() => setQuery(query === null ? "" : null)}>{query === null ? "絞り込み" : "絞り込みを閉じる"}</button>
+    </div>
+    {query !== null && <>
+      <input type="search" autoFocus aria-label={`${label}の候補を絞り込み`} placeholder="例：Enter、矢印、音量"
+        value={query} onChange={event => setQuery(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          setQuery(null);
+          toggle.current?.focus();
+        }} />
+      <span role="status">{filtered.length ? `候補 ${filtered.length} 件。下の一覧から選択` : "該当なし。別の言葉で検索してください。"}</span>
+    </>}
+    <select id={id} value={value} onChange={event => {
+      setQuery(null);
+      onChange(Number(event.currentTarget.value));
+    }}>
+      {!filtered.some(option => option.value === value) &&
+        <option value={value}>{currentLabel}（現在値）</option>}
+      {filtered.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  </div>;
+}
 
 function ModifierDisclosure({ choices, value, single = false, onChange }: {
   choices: Choice[]; value: number; single?: boolean; onChange: (value: number) => void;
@@ -65,19 +100,20 @@ export default function BindingParameters({ detail, binding, layers, onChange }:
     const selection = hid ? value & 0xffffff : value;
 
     return <div className="parameter-control" key={param}>
-      <label>{label}
-        {hid || layer || constants.length === options.length ?
-          <select value={selection} onChange={event => {
-            const selected = Number(event.currentTarget.value);
-            onChange(param, hid ? ((value & 0xff000000) | selected) >>> 0 : selected);
-          }}>
+      {hid ? <KeyChoice label={label} choices={values} value={selection}
+        currentLabel={keycodes.get(selection) ?? parameterLabel(value, options, layers)}
+        onChange={selected => onChange(param, ((value & 0xff000000) | selected) >>> 0)} />
+        : <label>{label}
+        {layer || constants.length === options.length ?
+          <select value={selection} onChange={event => onChange(param, Number(event.currentTarget.value))}>
             {!values.some(option => option.value === selection) &&
               <option value={selection}>{parameterLabel(value, options, layers)}（現在値）</option>}
             {values.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select> :
           <input type="number" min={range?.min ?? 0} max={range?.max ?? 4294967295}
+            aria-invalid={!Number.isInteger(value) || value < (range?.min ?? 0) || value > (range?.max ?? 4294967295)}
             value={Number.isNaN(value) ? "" : value} onChange={event => onChange(param, event.currentTarget.valueAsNumber)} />}
-      </label>
+      </label>}
       {hid && <ModifierDisclosure choices={modifierChoices} value={value >>> 24}
         onChange={mask => onChange(param, ((value & 0xffffff) | (mask << 24)) >>> 0)} />}
     </div>;

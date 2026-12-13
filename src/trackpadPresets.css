@@ -1,0 +1,57 @@
+.feel-presets {
+  margin-block: 12px;
+  padding-inline: 14px;
+  border: 1px solid #3b3d42;
+  border-radius: 8px;
+  color: #b0b6c0;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.feel-presets[open] { padding-bottom: 14px; }
+.feel-presets summary { padding-block: 12px; color: #b7cdfa; font-weight: 600; }
+.feel-presets summary span { display: inline-block; margin-left: 12px; color: #b0b6c0; font-size: 12px; font-weight: 400; }
+.feel-presets p { margin: 8px 0 0; }
+.feel-presets summary + p, .feel-presets-row p { margin: 0; }
+.feel-presets-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 12px; }
+.feel-presets-row label { display: grid; gap: 6px; min-width: 0; flex: 1 1 16rem; max-width: 28rem; color: #ededed; }
+.feel-presets-row p { flex: 1 1 16rem; min-width: 0; max-width: 28rem; align-self: center; font-size: 12px; }
+.feel-presets-row input, .feel-presets-row select {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  color: #ededed;
+  background: #111;
+  border: 1px solid #607397;
+  border-radius: 6px;
+}
+.feel-presets-row button { min-height: 44px; margin: 0; }
+.feel-presets-row .text-button { padding-inline: 12px; }
+.feel-presets-delete .text-button { color: #ef9d9d; }
+.feel-presets table { table-layout: fixed; border-collapse: collapse; width: min(100%, 42rem); margin-top: 8px; }
+.feel-presets :is(th, td) { border-bottom: 1px solid #34363b; padding: 7px 4px; font-size: 12px; text-align: end; font-variant-numeric: tabular-nums; }
+.feel-presets :is(th, td):first-child { width: 44%; text-align: start; }
+.feel-presets thead span { white-space: nowrap; }
+.feel-presets tbody th { font-weight: 400; color: #ededed; }
+.feel-presets td:last-child { color: #b7cdfa; font-weight: 600; }
+
+.trackpad-settings-panel .settings-device-state { align-items: center; padding-block: 4px; }
+.trackpad-settings-panel .settings-device-state .text-button { min-height: 44px; margin-left: auto; }
+.trackpad-settings-panel .settings-device-state .text-button:disabled { opacity: .55; }
+@media (max-width: 480px) {
+  .trackpad-settings-panel .profile-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .trackpad-settings-panel .profile-controls label {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    font-size: 12px;
+  }
+  .trackpad-settings-panel .profile-controls button:only-of-type { grid-column: 1 / -1; }
+  .trackpad-settings-panel .profile-controls button,
+  .trackpad-settings-panel .settings-actions.panel-actions button { padding-inline: 5px; font-size: 12px; }
+}

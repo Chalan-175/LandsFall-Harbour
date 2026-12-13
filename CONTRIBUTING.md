@@ -22,6 +22,7 @@ Node.js 24 を使用します。リポジトリのルートで依存関係をイ
 
 ```sh
 npm ci
+npm test
 npm run build
 ```
 
@@ -39,6 +40,6 @@ USB 接続を確認する場合は、デスクトップ版 Chrome または Edge
 
 ## マージに必要な CI
 
-`main` 宛ての PR では、[PR Build](.github/workflows/pr-build.yml) が Node.js 24 で `npm ci` と `npm run build` を実行します。**`Build Harbour` の成功がマージの必須条件**です。フォークからの PR では、GitHub の設定によりメンテナーが初回の実行を許可するまで待機する場合があります。[フォークからのワークフロー実行の承認](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
+`main` 宛ての PR では、[PR Build](.github/workflows/pr-build.yml) が Node.js 24 で `npm ci`、`npm test`、`npm run build` を実行します。**`Build Harbour` の成功がマージの必須条件**です。フォークからの PR では、GitHub の設定によりメンテナーが初回の実行を許可するまで待機する場合があります。[フォークからのワークフロー実行の承認](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 
 失敗したときは、PR の **Checks** タブから `Build Harbour` のログを確認し、修正を同じブランチに push してください。マージ後の GitHub Pages 配信は、公開 `main` への更新を受けて [配信ワークフロー](.github/workflows/deploy-pages.yml) が行います。

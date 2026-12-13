@@ -1,4 +1,5 @@
 import GestureRegionEditor, { GestureRegionControls } from "./GestureRegionEditor";
+import type { PadView } from "./GestureRegionEditor";
 import WarningMessage from "./WarningMessage";
 import { legacyTipTapBindingCount, tipTapPositions, gestureDirectionName, gestureGroups, gesturePair, gesturePairName, gestureSettingsIndices, isPinchGesture, isRotationGesture, isTipTapGesture } from "./trackpadGestures";
 import type { ReactNode } from "react";
@@ -13,13 +14,14 @@ import {
 } from "./gestureSettingsProtocol";
 import type { GestureSettings, GestureSnapshot } from "./gestureSettingsProtocol";
 
-type Props = { callRpc: StudioRpcCall | null; unlocked: boolean; onSupported: (supported: boolean) => void;
+type Props = { callRpc: StudioRpcCall | null; unlocked: boolean; onSnapshot: (snapshot: GestureSnapshot | null) => void;
+  view: PadView;
   onDirty: (dirty: boolean) => void; layouts: PhysicalLayouts | null; sideMask: number | null;
   showDiagram: boolean; showExtended: boolean; showRotation: boolean; tipTapBindingCount: number; selected: number | null;
   onSelect: (position: number) => void; renderBindingEditor: (position: number, heading: string) => ReactNode;
   canHoldTipTap: (position: number) => boolean; selectionDisabled: boolean; unsavedBindings: ReadonlySet<number> };
 
-export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, onDirty, layouts, sideMask,
+export default function GestureSettingsPanel({ callRpc, unlocked, onSnapshot, view, onDirty, layouts, sideMask,
   showDiagram, showExtended, showRotation, tipTapBindingCount, selected, onSelect, renderBindingEditor, canHoldTipTap, selectionDisabled, unsavedBindings }: Props) {
   const [index, setIndex] = useState<number | null>(null);
   const [current, setCurrent] = useState<GestureSnapshot | null>(null);
@@ -37,7 +39,6 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
     setDraft(null);
     setError("");
     setBusy(false);
-    onSupported(false);
     if (!callRpc) return;
     void (async () => {
       try {
@@ -51,13 +52,15 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
         setIndex(subsystem.index);
         setCurrent(initial);
         setDraft(initial.applied);
-        onSupported(true);
       } catch (cause) {
         if (generation === session.current) setError(String(cause));
       }
     })();
     return () => { session.current++; };
-  }, [callRpc, onSupported, retry]);
+  }, [callRpc, retry]);
+
+  // Publish only acknowledged settings for read-only trials, never the edit buffer.
+  useEffect(() => { onSnapshot(current); }, [current, onSnapshot]);
 
   const pending = !!current && !!draft && !equalGestureSettings(draft, current.applied);
   const dirty = !!current && !!draft && (pending || !equalGestureSettings(current.saved, draft));
@@ -155,6 +158,7 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
   const disabledTaps = draft?.disabledTaps;
   const swipeTravelMm = draft?.swipeTravelMm;
   return <div className="gesture-response-settings">
+    {(disabledTaps !== undefined || swipeTravelMm !== undefined) && <div className="gesture-common">
     {disabledTaps !== undefined && <fieldset className="gesture-mode-fields gesture-tap-options" disabled={!unlocked}
       aria-describedby="gesture-tap-scope">
       <legend>タップ（通常マウスモード）</legend>
@@ -172,7 +176,7 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
     </fieldset>}
     {swipeTravelMm !== undefined && <fieldset className="gesture-mode-fields gesture-swipe-travel" disabled={!unlocked}>
       <label>スワイプの発動距離
-        <output>{swipeTravelMm} mm</output>
+        <span aria-hidden="true">{swipeTravelMm} mm</span>
         <input type="range" min={swipeTravelMinMm} max={swipeTravelMaxMm} step={1} value={swipeTravelMm}
           aria-valuetext={`${swipeTravelMm} mm`} aria-describedby="swipe-travel-help" onChange={event => {
             const swipeTravelMm = event.currentTarget.valueAsNumber;
@@ -184,10 +188,16 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
         3本指・4本指の上下左右で共通です。全レイヤー・全接続先に適用します。
       </p>
     </fieldset>}
+    </div>}
     <div className="gesture-editor-layout">
-    {showDiagram && <GestureRegionEditor layouts={layouts} sideMask={sideMask} values={draft?.regions} disabled={!unlocked}
+    {showDiagram && <GestureRegionEditor layouts={layouts} sideMask={sideMask} view={view} values={draft?.regions} disabled={!unlocked}
       showExtended={showExtended} showRotation={showRotation && !!draft?.rotation} tipTapBindingCount={tipTapBindingCount} threeFingerDrag={draft?.threeFingerAction === "drag"} mirrored={mirrored} selected={selected} onSelect={onSelect}
       onChange={setRegions} unsaved={unsavedBindings} selectionDisabled={selectionDisabled} />}
+    {showDiagram && canSelect && selected === null && <div className="empty-editor">
+      <h3>ジェスチャーを選択</h3>
+      <p>図または一覧から選ぶと、ここで方向ごとの割り当てを編集できます。</p>
+      <p>キー割り当ては選んだレイヤーだけに、発動方式と感度は全レイヤーに反映されます。</p>
+    </div>}
     {showDiagram && canSelect && selected !== null && <section className="gesture-selected-settings"
       aria-label={`${selectedTitle}の設定`}>
       <h3>{selectedTitle}</h3>
@@ -217,7 +227,7 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
         </label>
         {draft?.dragReleaseMs !== undefined && <>
           <label>ドラッグの再開猶予
-            <output>{draft.dragReleaseMs} ms</output>
+            <span aria-hidden="true">{draft.dragReleaseMs} ms</span>
             <input type="range" min={0} max={dragReleaseMaxMs} step={10} value={draft.dragReleaseMs}
               aria-valuetext={`${draft.dragReleaseMs} ミリ秒`} aria-describedby="drag-release-help"
               onChange={event => {
@@ -245,7 +255,7 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
         辺では両方向をNoneに設定してください。角の判定領域が重なる場合は角の設定も適用されます。
       </p>}
       {showSwipeBindings && <>
-        <h4 className="gesture-binding-title">キー割り当て</h4>
+        <h4 className="gesture-binding-title">キー割り当て（選択中のレイヤー）</h4>
         <div className="gesture-binding-group">
           {directions.map(({ position, label, slot }) => {
             const hold = draft?.tipTapHold;
@@ -271,6 +281,8 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
             </div>;
           })}
         </div>
+        {tipTapSelected && !legacyTipTap && draft?.tipTapHold !== undefined && pair.some(position => !canHoldTipTap(position)) &&
+          <p className="keymap-help">「修飾キーを保持」は、修飾キー付きの Key Press（例：L Alt + Tab）を割り当てると選択できます。</p>}
         {draft && targets && (!independentModes || showSensitivity) &&
           <fieldset className="gesture-mode-fields" disabled={!unlocked}>
           <legend>{independentModes ? "感度" : showSensitivity ? "発動と感度" : "発動方式"}（全レイヤー共通）</legend>
@@ -279,7 +291,7 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
           {!draft.modes && <p className="keymap-help">このファームウェアの発動方式は全ジェスチャー共通です。</p>}
           {showSensitivity && <>
           <label>連続入力の感度
-            <output>{sensitivity}%</output>
+            <span aria-hidden="true">{sensitivity}%</span>
             <input type="range" min={0} max={steps.length - 1} step={1}
               value={steps.indexOf(sensitivity)} aria-valuetext={`${sensitivity}%`}
               aria-describedby="gesture-sensitivity-scope" onChange={event => {
@@ -313,6 +325,11 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
         onEdgeTriggersChange={edgeTriggers => {
           setError(""); setDraft(previous => previous && { ...previous, edgeTriggers });
         }} />}
+      <button type="button" className="text-button return-to-gestures" onClick={() => {
+        const picker = document.querySelector<HTMLElement>("#gesture-by-name, .gesture-region-list [aria-pressed=true]");
+        picker?.focus();
+        picker?.scrollIntoView({ block: "start" });
+      }}>ジェスチャーの選択に戻る</button>
     </section>}
     </div>
     {error && <p role="alert" className="keymap-help">{error} {!draft && <button type="button" className="secondary-button"

@@ -46,15 +46,17 @@ export function SetupTrackpad({ sides, mask, refresh, layouts }: { sides: AtiSid
       if (!(mask & (1 << side))) return null;
       const state = sides[side], result = state.result;
       return <section key={side} aria-label={`${label}トラックパッド`}>
+        <h3>{label}トラックパッド</h3>
         <div className="ati-status-row">
           <button type="button" className="secondary-button ati-refresh" aria-label={`${label}の${state.busy ? '再診断中' : '再診断（ATIを再実行）'}`}
             title={state.busy ? '再診断中…' : '再診断（ATIを再実行）'} disabled={state.busy || state.health?.lifecycle !== 2} onClick={() => refresh(side)}>
             <MaterialIcon name={state.busy ? 'progress' : 'refresh'} className={state.busy ? 'ati-spinner' : ''} />
           </button>
-          <p role="status">{!state.busy && sideHealthClear(state.health, state.error) && !state.message.startsWith('LandsFallを再起動してHarbourに接続し直してください。') && !state.message.startsWith('別の診断後の状態を確認しました。') ? 'すべてのセンサーは正常です！' : state.message}</p>
+          <p role="status">{!state.busy && sideHealthClear(state.health, state.error) && !state.message.startsWith('LandsFallを再起動してHarbourに接続し直してください。') && !state.message.startsWith('別の診断後の状態を確認しました。') ? 'この側でセンサーエラーは検出されていません。' : state.message}</p>
         </div>
         {state.error && <WarningMessage>センサーFPCの接続を確認してください。確認の際は、LandsFallからUSBケーブル・電池を取り外し、電源を切った状態で作業してください</WarningMessage>}
         <PhysicalSide side={side} layouts={layouts} result={result} healthClear={sideHealthClear(state.health, state.error)} />
+        <p className="keymap-help">{result?.page.mapping ? "キーとセンサーの位置対応は暫定です。" : "側全体の状態を示します。個別のチャネルの測定結果ではありません。"}</p>
         <p>再診断の前に、対象側のトラックパッドから指や物を離してください。再診断中はその側の入力が一時停止します。</p>
         {result && !result.page.mapping && <p>センサー内の位置対応を確認できないため、チャネル図を表示できません。</p>}
         {result?.page.mapping && <p>前回取得：{new Date(result.acquiredAt).toLocaleString()}</p>}

@@ -1,0 +1,57 @@
+.planet-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.planet-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* The finder stays on the glass, independent of the camera projection. */
+.planet-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* Keep the readouts legible as bubbles and light pass behind them. */
+  background:
+    radial-gradient(60px 22px at 50% 16px, #050b19c9, transparent),
+    radial-gradient(84px 30px at 28px calc(100% - 15px), #050b19a8, transparent),
+    radial-gradient(125px 30px at calc(100% - 58px) calc(100% - 15px), #050b19a8, transparent);
+}
+.planet-finder {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #b5d8ff;
+  opacity: .84;
+}
+.planet-finder path { vector-effect: non-scaling-stroke; }
+.planet-graduations { opacity: .6; }
+.planet-reticle {
+  stroke: white;
+  opacity: .72;
+  filter: drop-shadow(0 1px 1px #051333);
+}
+.planet-zoom {
+  position: absolute;
+  inset: clamp(7px, 2.5%, 12px) 0 auto;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  color: #c9dffc;
+  font: 600 .6875rem / 1.2 ui-monospace, monospace;
+  letter-spacing: .08em;
+  text-shadow: 0 0 2px #050b19, 0 1px 4px #050b19;
+}
+.planet-zoom::before, .planet-zoom::after {
+  content: "";
+  width: 16px;
+  height: 1px;
+  background: #b5d8ff85;
+}

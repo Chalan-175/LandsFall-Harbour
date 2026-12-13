@@ -1,6 +1,5 @@
 import EdgeTriggerEditor from "./EdgeTriggerEditor";
 import type { EdgeTrigger } from "./gestureSettingsProtocol";
-import { useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import type { PhysicalLayouts } from "@zmkfirmware/zmk-studio-ts-client/keymap";
 import {
@@ -11,7 +10,7 @@ import {
   gestureRegionOnPad, gestureRegions, padWidthMm, padHeightMm, regionBounds, regionIndices, resizeRegion,
 } from "./gestureRegionGeometry";
 import { enabledGesturePads, gestureGroups, gesturePair, gesturePairName, gestureRegionIndex,
-  directionalTipTapBindingCount, gestureRegionPositions, tipTapPositions } from "./trackpadGestures";
+  gestureRegionPositions, gestureTargets, isTipTapGesture } from "./trackpadGestures";
 
 const threeFingerPositions = gestureGroups[0].gestures.map(gesture => gesture.position);
 const threeFingerDragName = "3本指ドラッグ";
@@ -121,51 +120,59 @@ function PhysicalPad({ keys, side, values, selected, disabled, onChange, onSelec
   </figure>;
 }
 
-export default function GestureRegionEditor({ layouts, sideMask, ...props }: DiagramProps) {
-  const [preferredSide, setPreferredSide] = useState<"左" | "右">("左");
+// Shared by the settings illustration and the trial instructions. This is
+// only a viewing preference, not the trackpad activation policy.
+export type PadView = { side: "左" | "右"; select: (side: "左" | "右") => void };
+
+export default function GestureRegionEditor({ layouts, sideMask, view, ...props }: DiagramProps & { view: PadView }) {
   const enabledSides = enabledGesturePads(sideMask);
-  const side = enabledSides.includes(preferredSide) ? preferredSide : enabledSides[0];
+  const side = enabledSides.includes(view.side) ? view.side : enabledSides[0];
   const keys = layouts?.layouts[layouts.activeLayoutIndex]?.keys.slice(0, 50) ?? [];
   const hasKeys = keys.length === 50;
+  const choices = gestureTargets(props).map(({ positions, name }) => ({
+    position: positions[0], name, changed: positions.some(position => props.unsaved.has(position)),
+    active: props.selected !== null && positions.includes(props.selected),
+  }));
+  function choiceButton({ position, name, active, changed }: typeof choices[number]) {
+    return <button key={position} className={`gesture-cell${changed ? " unsaved" : ""}`}
+      type="button" aria-pressed={active} disabled={props.selectionDisabled} onClick={() => props.onSelect(position)}>
+      {name}{changed && <span className="sr-only">（未保存）</span>}
+    </button>;
+  }
   if (!side) {
     return <p role="status">{sideMask === null ? "使用するトラックパッドを確認しています。"
       : "「有効レイヤー」でトラックパッドを有効にしてください。"}</p>;
   }
   const sidePicker = enabledSides.length > 1 && hasKeys && <label className="gesture-pad-picker">表示するパッド
-    <select value={side} onChange={event => setPreferredSide(event.currentTarget.value === "左" ? "左" : "右")}>
+    <select value={side} onChange={event => view.select(event.currentTarget.value === "左" ? "左" : "右")}>
       {enabledSides.map(item => <option key={item} value={item}>{item}</option>)}
     </select>
   </label>;
   return <section className="gesture-region-editor" aria-label="物理キー配置でジェスチャーを選択">
-    {sidePicker}
+    {hasKeys && <div className="gesture-pickers">
+      {sidePicker}
+      <label className="gesture-name-picker">ジェスチャー名で選択
+        <select id="gesture-by-name" value={choices.find(choice => choice.active)?.position ?? ""}
+          disabled={props.selectionDisabled} onChange={event => props.onSelect(Number(event.currentTarget.value))}>
+          <option disabled value="">ジェスチャーを選択</option>
+          {choices.map(({ position, name, changed }) => <option key={position} value={position}>
+            {name}{changed && "（未保存）"}
+          </option>)}
+        </select>
+      </label>
+    </div>}
     {hasKeys ? <div className="gesture-region-diagrams">
       <PhysicalPad key={side} side={side} keys={keys.slice(side === "左" ? 0 : 25, side === "左" ? 25 : 50)}
         {...props} />
     </div> : <>
       <p role="status">物理キー配置を取得できません。一覧からジェスチャーを選択できます。</p>
       <div className="gesture-region-list">
-        {Array.from({length: props.showRotation ? 24 : props.showExtended ? 22 : 8}, (_, index) => 50 + index)
-          .filter(position => gesturePair(position)[0] === position &&
-            (!props.threeFingerDrag || !threeFingerPositions.includes(position) || position === threeFingerPositions[0]))
-          .map(position => {
-            const drag = props.threeFingerDrag && position === threeFingerPositions[0];
-            const pair = drag ? threeFingerPositions : gesturePair(position);
-            return <button key={position}
-              className={`gesture-cell${pair.some(item => props.unsaved.has(item)) ? " unsaved" : ""}`}
-              type="button" aria-pressed={props.selected !== null && pair.includes(props.selected)}
-              disabled={props.selectionDisabled} onClick={() => props.onSelect(position)}>
-              {drag ? threeFingerDragName : gesturePairName(position, props.mirrored)}
-            </button>;
-          })}
+        {choices.filter(choice => !isTipTapGesture(choice.position)).map(choiceButton)}
       </div>
     </>}
-    {tipTapPositions.filter(([position]) => position < props.tipTapBindingCount).map(pair =>
-      <button key={pair[0]} type="button"
-        className={`gesture-cell${pair.some(position => props.unsaved.has(position)) ? " unsaved" : ""}`}
-        aria-pressed={pair.some(position => position === props.selected)}
-        disabled={props.selectionDisabled} onClick={() => props.onSelect(pair[0])}>
-        {props.tipTapBindingCount === directionalTipTapBindingCount ? gesturePairName(pair[0], props.mirrored) : "TipTap"}
-      </button>)}
+    {props.tipTapBindingCount > 0 && <div className="gesture-region-list">
+      {choices.filter(choice => isTipTapGesture(choice.position)).map(choiceButton)}
+    </div>}
   </section>;
 }
 
@@ -189,7 +196,7 @@ export function GestureRegionControls({ selected, values, disabled, mirrored, on
     <h3>開始判定領域</h3>
     <div className="gesture-region-fields">
       {controls.map(([slot, label]) => slot !== null && <label key={label}>
-        {sharedCorners && index >= 4 ? "四隅共通" : region.label}の{label} <output>{values[slot] / 2} mm</output>
+        {sharedCorners && index >= 4 ? "四隅共通" : region.label}の{label} <span aria-hidden="true">{values[slot] / 2} mm</span>
         <input type="range" min={gestureRegionMin} max={gestureRegionMax} step={1}
           value={values[slot]} aria-valuetext={`${values[slot] / 2} mm`} disabled={disabled}
           onChange={event => {
@@ -210,7 +217,7 @@ export function GestureRegionControls({ selected, values, disabled, mirrored, on
       <h3>角の発動条件{sharedCorners ? "（四隅共通）" : ""}</h3>
       <p className="keymap-help">横と縦ともに中心へ向かい、移動の比が1:3〜3:1で発動します。</p>
       {cornerTravel !== undefined ? <div className="gesture-region-fields edge-trigger-fields">
-        <label>発動距離（横と縦の合計） <output>{cornerTravel / 2} mm</output>
+        <label>発動距離（横と縦の合計） <span aria-hidden="true">{cornerTravel / 2} mm</span>
           <input type="range" min={cornerTravelMin} max={cornerTravelMax} value={cornerTravel}
             aria-valuetext={`${cornerTravel / 2} mm`} disabled={disabled}
             onChange={event => onCornerTravelChange(event.currentTarget.valueAsNumber)} />

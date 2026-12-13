@@ -170,15 +170,13 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
 
   return <section className="panel trackpad-activation-panel" aria-label="使用側・有効レイヤー">
     <ScrollRegion>
-    <p className="keymap-help">指定レイヤーが1つでも有効なら使用できます。操作感は全接続先・全対象レイヤーで共通です。</p>
-    <p className="settings-status" role="status">{status}</p>
+    <p className="keymap-help">選んだレイヤーが 1 つでも有効なら、指定した側で使えます。使用する左右とレイヤーは全接続先で共通です。</p>
+    {!snapshot && <p className="settings-status" role="status">{status}</p>}
     {snapshot && draft && caps && <>
       <div className="settings-device-state">
         <span><strong>保存済み:</strong> {display(snapshot.saved)}</span>
-        <span><strong>適用中:</strong> {display(snapshot.applied)}</span>
-        <span><strong>編集状態:</strong> {dirty ? "未適用の編集あり" : snapshot.temporary ? "一時適用中（未保存）" : "保存値を適用中"}</span>
-        <span><strong>対象レイヤー:</strong> {snapshot.requestedEnabled ? "有効" : "無効"}</span>
-
+        <span><strong>適用中:</strong> {needsRefresh ? "未確認" : display(snapshot.applied)}</span>
+        <span><strong>対象レイヤー:</strong> {needsRefresh ? "未確認" : snapshot.requestedEnabled ? "有効" : "無効"}</span>
       </div>
       <fieldset className="settings-side-selector" disabled={!formWritable}>
         <legend>トラックパッドを使用する側</legend>
@@ -197,7 +195,7 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
         <p className="keymap-help">{caps?.apiVersion === 3 ? "セントラル側は使用対象に固定されています。反対側を選ぶと両側を使用できます。有効レイヤー外では入力を停止します。" : "両方を選ぶと両側を使用できます。両方解除すると常時Suspendです。"} 操作感は左右共通です。</p>
       </fieldset>
       <fieldset disabled={!formWritable}>
-        <legend>有効化対象</legend>
+        <legend>使用するレイヤー（{draft.layerIds.length} 件選択中）</legend>
         {layers?.map((layer) => {
           const protectedLayer = caps.protectedLayerIds.includes(layer.id);
           const selectable = caps.selectableLayerIds.includes(layer.id) && !protectedLayer;
@@ -205,25 +203,36 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
             <input type="checkbox" disabled={!selectable} checked={draft.layerIds.includes(layer.id)}
               onChange={(event) => setDraft({ ...draft, layerIds: event.target.checked
                 ? [...draft.layerIds, layer.id].sort((a, b) => a - b) : draft.layerIds.filter((id) => id !== layer.id) })} />
-            {layer.id}: {layer.name || `レイヤー ${layer.id}`} {protectedLayer ? "（ベース用途のため選択不可）" : !selectable ? "（選択不可）" : ""}
+            L{layer.id} · {layer.name || `レイヤー ${layer.id}`} {protectedLayer ? "（ベース用途のため選択不可）" : !selectable ? "（選択不可）" : ""}
           </label>;
         })}
       </fieldset>
       {layers === null && <p className="notice">キーマップのレイヤー一覧を取得すると編集できます。</p>}
       {missingLayers && <p className="notice">レイヤー一覧と能力情報が一致しません。キーマップと使用設定を再読み込みしてください。</p>}
       {draft.layerIds.length === 0 && <p className="notice">全解除するとトラックパッドを常時無効にします。</p>}
-      {validation && <p className="error" role="alert">{validation}</p>}
-
-      <p className="keymap-help">選択した側は有効レイヤー外でLP2、未選択の側はSuspendになります。使用できない側の保存値も保持します。ブラウザを閉じても一時適用は維持されます。</p>
+      <p className="keymap-help">変更は自動で一時反映されます。ブラウザを閉じても一時反映は続きます。</p>
+      <details className="settings-help">
+        <summary>初期設定と待機中の動作</summary>
+        <p>初期設定は{caps.apiVersion === 3 ? "セントラル側のみ" : "右側"}・レイヤー 6 です。Mac 用のトラックパッドキーがレイヤー 7 を有効にする場合は、対象に 7 を追加するかキー割り当てを 6 に変更してください。</p>
+        <p>選択した側は有効レイヤー外で LP2、未選択の側は Suspend になります。使用できない側の保存値も保持します。</p>
+      </details>
     </>}
     {callRpc && !snapshot && <button type="button" className="secondary-button" onClick={() => setRetry((value) => value + 1)}>有効レイヤーの対応を再確認</button>}
-    <p className="keymap-help">初期設定は{caps?.apiVersion === 3 ? "セントラル側のみ" : "右側"}・レイヤー6です。保存済みのMac用キーマップでトラックパッドキーがレイヤー7を有効にする場合は、対象に7を追加するかキー割当を6へ変更してください。</p>
     </ScrollRegion>
     {snapshot && draft && caps && (
       <div className="settings-actions panel-actions">
+        <span className="action-feedback" role="status">
+          <strong className={validation || needsRefresh ? "error-text" : dirty || snapshot.temporary ? "pending-text" : undefined}>
+            全接続先共通 · {needsRefresh ? "状態を再確認してください" : validation ? "入力内容を確認してください"
+              : busy === "applyTemporary" ? "一時反映中…" : busy === "save" ? "保存中…"
+              : busy === "restoreSaved" ? "破棄中…" : dirty ? "未反映の変更あり"
+              : snapshot.temporary ? "一時反映済み・未保存" : "保存値と一致"}
+          </strong>
+          {validation ?? status}
+        </span>
         <button type="button" className="primary-button" disabled={!canSave} onClick={() => void run("save")}>保存</button>
         <button type="button" className="secondary-button" disabled={!canDiscard} onClick={() => void discard()}>破棄</button>
-        <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void run("getSettings")}>使用設定の状態を再読み込み</button>
+        <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void run("getSettings")}>状態を再読み込み</button>
       </div>
     )}
   </section>;
