@@ -2,16 +2,18 @@
 // is read with the same RPC its own panel uses; a part the firmware lacks, or
 // refuses over the current link, is listed in `skipped` instead of failing the
 // whole export. Saved values are exported, not previews.
+import type { Keymap } from "@zmkfirmware/zmk-studio-ts-client/keymap";
 import type { StudioRpcCall } from "./studioRpc";
-import { callGestureSettings, gestureSettingsSubsystem } from "./gestureSettingsProtocol";
-import type { GestureSettings } from "./gestureSettingsProtocol";
-import { decodeHostBaseLayerReply, encodeHostBaseLayerRequest, HOST_BASE_LAYER_SUBSYSTEM } from "./hostBaseLayerProtocol";
-import { ACTIVATION_SUBSYSTEM, decodeActivationReply, encodeActivationRequest } from "./trackpadActivationProtocol";
-import type { ActivationPolicy } from "./trackpadActivationProtocol";
-import { callProcessing, PROCESSING_SUBSYSTEM } from "./trackpadProcessingProtocol";
-import type { ProcessingSettings } from "./trackpadProcessingProtocol";
-import { decodeTrackpadReply, encodeTrackpadRequest, TRACKPAD_SUBSYSTEM, trackpadProfileLabel } from "./trackpadSettingsProtocol";
-import type { TrackpadSettings } from "./trackpadSettingsProtocol";
+import { callGestureSettings, gestureSettingsSubsystem } from "./gestureSettingsProtocol.ts";
+import type { GestureSettings } from "./gestureSettingsProtocol.ts";
+import { decodeHostBaseLayerReply, encodeHostBaseLayerRequest, HOST_BASE_LAYER_SUBSYSTEM } from "./hostBaseLayerProtocol.ts";
+import { ACTIVATION_SUBSYSTEM, decodeActivationReply, encodeActivationRequest, validateActivationPolicy } from "./trackpadActivationProtocol.ts";
+import type { ActivationPolicy } from "./trackpadActivationProtocol.ts";
+import { callProcessing, PROCESSING_SUBSYSTEM } from "./trackpadProcessingProtocol.ts";
+import type { ProcessingSettings } from "./trackpadProcessingProtocol.ts";
+import { DEFAULT_SCROLL_START_TENTHS_MM, TRACKPAD_SCHEMA_VERSION, decodeTrackpadReply,
+  encodeTrackpadRequest, TRACKPAD_SUBSYSTEM, trackpadProfileLabel, validateTrackpadSettings } from "./trackpadSettingsProtocol.ts";
+import type { TrackpadCapabilities, TrackpadSettings } from "./trackpadSettingsProtocol.ts";
 import type { KeymapFile } from "./keymapFile";
 
 export const SETTINGS_BACKUP_FORMAT = "landsfall-harbour-settings";
@@ -41,22 +43,55 @@ async function payloadOf(call: StudioRpcCall, index: number, payload: Uint8Array
   return reply;
 }
 
-export async function collectSettingsBackup(call: StudioRpcCall, options: {
-  device: string | null; keymap: KeymapFile | null; keymapNote: string | null;
+// A transport failure or a new connection invalidates the entire export.
+// Missing individual subsystems or failed snapshots are reported in skipped.
+class BackupStopped extends Error {}
+
+export async function collectSettingsBackup(rpc: StudioRpcCall, options: {
+  device: string | null;
+  isCurrent: () => boolean;
+  buildKeymap: (data: Keymap) => KeymapFile;
 }): Promise<SettingsBackup> {
+  const requireCurrent = () => {
+    if (!options.isCurrent()) throw new BackupStopped("接続または編集状態が変わったため、書き出しを中止しました。");
+  };
+  const call: StudioRpcCall = async (...args) => {
+    requireCurrent();
+    const response = await rpc(...args).catch(() => {
+      throw new BackupStopped("通信を確認できなかったため、書き出しを中止しました。再接続してください。");
+    });
+    requireCurrent();
+    return response;
+  };
+  const requireClean = async () => {
+    const result = await call({ keymap: { checkUnsavedChanges: true } }, 8000, "未保存状態の確認");
+    if (result.keymap?.checkUnsavedChanges !== false) {
+      throw new BackupStopped("キーマップの保存を確認できません。未保存の変更を保存または破棄してからお試しください。");
+    }
+  };
+  // Studio exposes only the live keymap. Never use a cached edit, or read
+  // during a temporary remap. A missing dirty flag is not a clean bill of health.
+  await requireClean();
+  const live = (await call({ keymap: { getKeymap: true } }, 8000, "キーマップ取得")).keymap?.getKeymap;
+  if (!live?.layers.length) throw new BackupStopped("キーマップを取得できないため、書き出しを中止しました。");
+  await requireClean();
   const backup: SettingsBackup = {
     format: SETTINGS_BACKUP_FORMAT, version: SETTINGS_BACKUP_VERSION, exportedAt: new Date().toISOString(),
-    device: options.device, keymap: options.keymap,
+    device: options.device, keymap: options.buildKeymap(live),
     trackpad: [], hostBaseLayers: [], gestures: null, activation: null, processing: [], skipped: [],
   };
-  if (!options.keymap) backup.skipped.push(`キーマップ: ${options.keymapNote ?? "読み込まれていません。"}`);
+  const skip = (label: string, cause: unknown) => {
+    if (cause instanceof BackupStopped) throw cause;
+    backup.skipped.push(`${label}: ${message(cause)}`);
+  };
   const list = await call({ custom: { listCustomSubsystems: {} } }, 6000, "設定の対応確認");
-  const subsystems = list.custom?.listCustomSubsystems?.subsystems ?? [];
+  const subsystems = list.custom?.listCustomSubsystems?.subsystems;
+  if (!subsystems) throw new BackupStopped("設定の対応情報を取得できなかったため、書き出しを中止しました。");
   const indexOf = (identifier: string) => subsystems.find((item) => item.identifier === identifier)?.index;
   const part = async (label: string, identifier: string, read: (index: number) => Promise<void>) => {
     const index = indexOf(identifier);
     if (index === undefined) { backup.skipped.push(`${label}: このファームウェアにはありません。`); return; }
-    try { await read(index); } catch (cause) { backup.skipped.push(`${label}: ${message(cause)}`); }
+    try { await read(index); } catch (cause) { skip(label, cause); }
   };
 
   await part("トラックパッド", TRACKPAD_SUBSYSTEM, async (index) => {
@@ -68,9 +103,11 @@ export async function collectSettingsBackup(call: StudioRpcCall, options: {
         const reply = decodeTrackpadReply(await payloadOf(call, index,
           encodeTrackpadRequest("getSettings", undefined, undefined, id), "トラックパッド設定"));
         if (reply.kind !== "snapshot") throw new Error(reply.kind === "error" && reply.message ? reply.message : `エラー ${reply.kind === "error" ? reply.code : ""}`);
-        backup.trackpad.push({ profile: label, profileId: id, settings: reply.snapshot.saved });
+        if (reply.snapshot.profileId !== id) throw new Error("要求と異なる接続先の応答です。");
+        const settings = savedTrackpadSettings(reply.snapshot.saved, caps.capabilities);
+        backup.trackpad.push({ profile: label, profileId: id, settings });
       } catch (cause) {
-        backup.skipped.push(`トラックパッド ${label}: ${message(cause)}`);
+        skip(`トラックパッド ${label}`, cause);
       }
     }
   });
@@ -84,20 +121,27 @@ export async function collectSettingsBackup(call: StudioRpcCall, options: {
         const reply = decodeHostBaseLayerReply(await payloadOf(call, index,
           encodeHostBaseLayerRequest("getSettings", id), "ベースレイヤー設定"));
         if (reply.kind !== "snapshot") throw new Error(`エラー ${reply.kind === "error" ? reply.code : ""}`);
+        if (reply.snapshot.profileId !== id) throw new Error("要求と異なる接続先の応答です。");
         backup.hostBaseLayers.push({ profile: label, profileId: id, baseLayerId: reply.snapshot.savedBaseLayerId });
       } catch (cause) {
-        backup.skipped.push(`ベースレイヤー ${label}: ${message(cause)}`);
+        skip(`ベースレイヤー ${label}`, cause);
       }
     }
   });
 
   await part("ジェスチャー", gestureSettingsSubsystem, async (index) => {
-    backup.gestures = (await callGestureSettings(call, index, 0)).saved;
+    const snapshot = await callGestureSettings(call, index, 0);
+    if (snapshot.status) throw new Error(`エラー ${snapshot.status}`);
+    backup.gestures = snapshot.saved;
   });
 
   await part("トラックパッドの有効レイヤー", ACTIVATION_SUBSYSTEM, async (index) => {
+    const caps = decodeActivationReply(await payloadOf(call, index, encodeActivationRequest("getCapabilities"), "有効レイヤー対応確認"));
+    if (caps.kind !== "capabilities") throw new Error("対応情報を取得できませんでした。");
     const reply = decodeActivationReply(await payloadOf(call, index, encodeActivationRequest("getSettings"), "有効レイヤー設定"));
     if (reply.kind !== "snapshot") throw new Error(`エラー ${reply.kind === "error" ? reply.code : ""}`);
+    const issue = validateActivationPolicy(reply.snapshot.saved, caps.capabilities);
+    if (issue) throw new Error(issue);
     backup.activation = reply.snapshot.saved;
   });
 
@@ -105,13 +149,16 @@ export async function collectSettingsBackup(call: StudioRpcCall, options: {
     for (const [side, name] of [[0, "left"], [1, "right"]] as const) {
       try {
         const snapshot = await callProcessing(call, index, side, 0);
+        if (snapshot.status) throw new Error(`エラー ${snapshot.status}`);
         if (snapshot.hasSaved) backup.processing.push({ side: name, settings: snapshot.saved });
         else backup.skipped.push(`座標補正・IIR ${name === "left" ? "左" : "右"}: 保存された値がありません（既定値で動作中）。`);
       } catch (cause) {
-        backup.skipped.push(`座標補正・IIR ${name === "left" ? "左" : "右"}: ${message(cause)}`);
+        skip(`座標補正・IIR ${name === "left" ? "左" : "右"}`, cause);
       }
     }
   });
+  await requireClean();
+  requireCurrent();
   return backup;
 }
 
@@ -136,62 +183,96 @@ export function downloadSettingsBackup(backup: SettingsBackup): void {
 export function keymapFromBackup(input: unknown): unknown {
   const data = input as Partial<SettingsBackup> | null;
   if (data?.format !== SETTINGS_BACKUP_FORMAT) return input;
+  verifyVersion(data.version);
   if (!data.keymap) throw new Error("この設定ファイルにはキーマップが含まれていません。");
   return data.keymap;
 }
 
 const TRACKPAD_FILE_FORMAT = "landsfall-harbour-trackpad";
 
-export function downloadTrackpadFile(settings: TrackpadSettings, profileLabel: string): void {
-  download({ format: TRACKPAD_FILE_FORMAT, version: 1, profile: profileLabel, settings }, `landsfall-trackpad-${profileLabel}.json`);
+function verifyVersion(version: unknown) {
+  if (version !== SETTINGS_BACKUP_VERSION) throw new Error("対応していない設定ファイルのバージョンです。");
 }
 
-/** Copies the values of `source` whose type matches `template`, one level of nested objects deep. */
-function mergeTyped<T extends object>(template: T, source: Record<string, unknown>, nested: boolean): T {
-  const result = { ...template } as Record<string, unknown>;
-  for (const [key, current] of Object.entries(template)) {
-    if (key === "schemaVersion" || !(key in source)) continue;
-    const value = source[key];
-    if (nested && typeof current === "object" && current !== null) {
-      if (typeof value !== "object" || value === null) throw new Error(`設定ファイルの ${key} の値が不正です。`);
-      result[key] = mergeTyped(current, value as Record<string, unknown>, false);
-      continue;
+export function savedTrackpadSettings(saved: TrackpadSettings, caps: TrackpadCapabilities): TrackpadSettings {
+  if (!caps.supportsSettings || caps.schemaVersion !== TRACKPAD_SCHEMA_VERSION || saved.schemaVersion !== caps.schemaVersion) {
+    throw new Error("トラックパッド設定のバージョンが一致しません。");
+  }
+  // A zero travel threshold may be omitted by proto3. Do not invent a
+  // threshold for devices that do not expose this control.
+  const settings = { ...saved };
+  if (caps.scrollStartTenthsMm) settings.scrollStartTenthsMm ??= DEFAULT_SCROLL_START_TENTHS_MM;
+  else delete settings.scrollStartTenthsMm;
+  const issue = validateTrackpadSettings(settings, caps);
+  if (issue) throw new Error(issue);
+  return settings;
+}
+
+export function downloadTrackpadFile(settings: TrackpadSettings, profileId: number): void {
+  const profile = trackpadProfileLabel(profileId);
+  download({ format: TRACKPAD_FILE_FORMAT, version: 1, profile, profileId, settings }, `landsfall-trackpad-${profile}.json`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Only overlay supported settings present in the file. In particular, an older
+// file cannot reset newer device settings by inserting factory defaults.
+function mergeTyped<T extends object>(current: T, source: Record<string, unknown>, nested = true): T {
+  const result = { ...current } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(source)) {
+    if (!Object.hasOwn(result, key) || result[key] === undefined) {
+      throw new Error(`この接続先では未対応の項目があります（${key.slice(0, 40)}）。`);
     }
-    if (typeof value !== typeof current || (typeof value === "number" && (!Number.isInteger(value) || value < 0))) {
+    const original = result[key];
+    if (nested && isRecord(original) && isRecord(value) && Object.keys(value).length > 0) {
+      result[key] = mergeTyped(original, value, false);
+    } else if ((typeof original === "boolean" && typeof value === "boolean") ||
+        (typeof original === "number" && typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff)) {
+      result[key] = value;
+    } else {
       throw new Error(`設定ファイルの ${key} の値が不正です。`);
     }
-    result[key] = value;
   }
   return result as T;
 }
 
-/** Reads a trackpad file, or the profile `profileLabel` of a full backup, into the
- * shape of `template`; values the file lacks keep the template's. */
-export function parseTrackpadFile(text: string, template: TrackpadSettings, profileLabel: string): TrackpadSettings {
-  let data: { format?: unknown; version?: unknown; settings?: unknown; trackpad?: unknown };
-  try { data = JSON.parse(text); } catch { throw new Error("JSON として読み取れませんでした。"); }
-  let source: unknown = data?.settings;
-  if (data?.format === SETTINGS_BACKUP_FORMAT) {
-    const entry = (data as Partial<SettingsBackup>).trackpad?.find((item) => item.profile === profileLabel);
-    if (!entry) throw new Error(`この設定ファイルには ${profileLabel} のトラックパッド設定が含まれていません。`);
-    source = entry.settings;
-  } else if (data?.format !== TRACKPAD_FILE_FORMAT || data.version !== 1) {
+export function parseTrackpadFile(data: unknown, current: TrackpadSettings, profileId: number,
+                                  caps: TrackpadCapabilities): TrackpadSettings {
+  if (!isRecord(data) || (data.format !== SETTINGS_BACKUP_FORMAT && data.format !== TRACKPAD_FILE_FORMAT)) {
     throw new Error("LandsFall Harbour の設定ファイルではありません。");
   }
-  if (typeof source !== "object" || !source) throw new Error("設定ファイルにトラックパッド設定がありません。");
-  return mergeTyped(template, source as Record<string, unknown>, true);
-}
-
-export function pickJsonText(): Promise<{ name: string; text: string } | null> {
-  return new Promise((resolve, reject) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "application/json,.json";
-    input.onchange = () => {
-      const file = input.files?.[0];
-      if (!file) { resolve(null); return; }
-      file.text().then((text) => resolve({ name: file.name, text }), reject);
-    };
-    input.click();
-  });
+  verifyVersion(data.version);
+  const label = trackpadProfileLabel(profileId);
+  if (!Number.isInteger(profileId) || profileId < 0 || profileId > caps.bleProfileCount) {
+    throw new Error("この接続先は選択できません。");
+  }
+  let source: unknown;
+  if (data.format === SETTINGS_BACKUP_FORMAT) {
+    if (!Array.isArray(data.trackpad)) throw new Error("接続先の一覧がありません。");
+    const seen = new Set<number>();
+    for (const item of data.trackpad) {
+      const id = item?.profileId;
+      if (!Number.isInteger(id) || id < 0 || id > 255 || seen.has(id) || item.profile !== trackpadProfileLabel(id)) {
+        throw new Error("接続先の番号と名前が一致しないか、重複しています。");
+      }
+      seen.add(id);
+      if (id === profileId) source = item.settings;
+    }
+  } else {
+    // The initial single-profile format carries only the canonical label.
+    if (data.profile !== label || (data.profileId !== undefined && data.profileId !== profileId)) {
+      throw new Error(`${label} 用の設定ファイルを選択してください。`);
+    }
+    source = data.settings;
+  }
+  if (!isRecord(source) || !Object.keys(source).some(key => key !== "schemaVersion")) {
+    throw new Error(`この設定ファイルには ${label} のトラックパッド設定がありません。`);
+  }
+  if (source.schemaVersion !== TRACKPAD_SCHEMA_VERSION) throw new Error("未対応の設定スキーマです。");
+  const settings = mergeTyped(savedTrackpadSettings(current, caps), source);
+  const issue = validateTrackpadSettings(settings, caps);
+  if (issue) throw new Error(issue);
+  return settings;
 }

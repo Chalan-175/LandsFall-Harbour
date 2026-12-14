@@ -1208,8 +1208,10 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
               onClick={(event) => { event.preventDefault(); navigate(target); }}><MaterialIcon name={icon} className="nav-icon" /><span>{label}</span>{target === "#/setup/keys" && atiError && <span className="ati-badge" role="img" aria-label="トラックパッドセンサーエラーあり"><MaterialIcon name="warning" /></span>}</a>
           </div>)}
           <SettingsBackupButton callRpc={deviceName ? connection.current?.call ?? null : null} device={deviceName}
-            keymap={() => keymap.status !== "ready" ? { file: null, note: "読み込まれていません。" }
-              : { file: buildKeymapFile(keymap.data, behaviorDetails, behaviorNames, deviceName), note: null }} />
+            disabledReason={!canWriteKeymap || trialBusy || trialSuppressed ? "キーマップと接続状態を確認してから書き出せます。"
+              : unsaved || pendingCount || layerRename ? "キーマップの変更を保存または破棄してください。" : null}
+            currentSession={call => connection.current?.call === call && !keymapOperation.current}
+            buildKeymap={data => buildKeymapFile(data, behaviorDetails, behaviorNames, deviceName)} />
           <p className="nav-caption">LANDSFALL HARBOUR<br />EARLY ACCESS · 0.1</p>
         </nav>
         <main ref={workspace} className="workspace" aria-busy={navigating} inert={menuOpen}>
