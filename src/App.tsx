@@ -12,7 +12,7 @@ import { SetupTrackpad } from "./ChannelDiagnosticsPanel";
 import { enabledSideHasAtiError } from "./atiPolicy";
 import { useAtiDiagnostics } from "./useAtiDiagnostics";
 import KeyBindingLegend from "./KeyBindingLegend";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create_rpc_connection, MetaError, NoResponseError } from "@zmkfirmware/zmk-studio-ts-client";
 import type { Notification, RpcConnection } from "@zmkfirmware/zmk-studio-ts-client";
 import type { Keymap, PhysicalLayouts } from "@zmkfirmware/zmk-studio-ts-client/keymap";
@@ -36,7 +36,8 @@ import { decodeKeyTrialEvent, decodeKeyTrialReply, encodeHidSuppressionRequest, 
   KEY_TRIAL_PROTOCOL_VERSION } from "./keyTrialProtocol";
 import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
-import { buildKeymapFile, downloadKeymapFile, keymapImportSummary, pickKeymapFile, planKeymapImport } from "./keymapFile";
+import { buildKeymapFile, downloadKeymapFile, keymapImportChanges, keymapImportNotes, keymapImportSummary,
+  pickKeymapFile, planKeymapImport, type KeymapImportPlan } from "./keymapFile";
 
 type Session = {
   close: () => Promise<void>;
@@ -144,6 +145,11 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const [editing, setEditing] = useState(false);
   const [editorMessage, setEditorMessage] = useState<string | null>(null);
   const [keymapFileMessage, setKeymapFileMessage] = useState<string | null>(null);
+  const importDialog = useRef<HTMLDialogElement>(null);
+  const importRequest = useRef(0);
+  const [importReview, setImportReview] = useState<{
+    session: Session; request: number; plan: KeymapImportPlan; checking: boolean;
+  } | null>(null);
   const [trialStatus, setTrialStatus] = useState("接続後に対応状況を確認します。");
   const [trialReady, setTrialReady] = useState(false);
   const [trialSupportsSuppression, setTrialSupportsSuppression] = useState(false);
@@ -218,6 +224,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     setApplyFailed(false);
     keymapOperation.current = false;
     setEditorMessage(null);
+    setKeymapFileMessage(null);
     setTrialReady(false);
     setTrialSupportsSuppression(false);
     setTrialSuppressesBehaviors(false);
@@ -869,6 +876,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     const session = connection.current;
     if (!session || keymapOperation.current || editing || keymapBusy || studioUnlocked !== true) return false;
     if (!save && !unsaved) {
+      setKeymapFileMessage(null);
       setDrafts([]);
       setNameDrafts({});
       setApplyFailed(false);
@@ -898,6 +906,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         setNameDrafts({});
         setApplyFailed(false);
       }
+      setKeymapFileMessage(null);
       setEditorMessage(save ? "デバイスに保存しました。" : "未保存の変更を破棄しました。");
       if (!save) await loadKeymap(session, true);
       return connection.current === session;
@@ -946,21 +955,68 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       setKeymapFileMessage(cause instanceof Error ? cause.message : "書き出せませんでした。");
     }
   };
-  const importKeymapFile = () => {
-    void pickKeymapFile().then((file) => {
-      if (file === null) return;
-      if (keymap.status !== "ready" || !canWriteKeymap || pendingCount > 0) {
-        setKeymapFileMessage("読み込み中に状態が変わったため中止しました。もう一度お試しください。");
-        return;
-      }
+  const canImportKeymap = canWriteKeymap && !unsaved && !pendingCount && !layerRename &&
+    route === "#/keymap" && !navigating && !dialogOpen;
+  const importNotes = importReview ? keymapImportNotes(importReview.plan) : "";
+  const cancelImport = () => {
+    importRequest.current++;
+    setImportReview(null);
+  };
+  // Invalidate even a file picker still open across a keymap change, lock or navigation.
+  useLayoutEffect(cancelImport, [canImportKeymap, keymap]);
+  useLayoutEffect(() => {
+    const dialog = importDialog.current;
+    if (!importReview) dialog?.close();
+    else if (!dialog?.open) dialog?.showModal();
+  }, [importReview]);
+
+  const currentImport = (session: Session, request: number) =>
+    connection.current === session && importRequest.current === request && !keymapOperation.current;
+  const importKeymapFile = async () => {
+    const session = connection.current;
+    if (!session || !canImportKeymap || keymap.status !== "ready" || keymapOperation.current) return;
+    const request = ++importRequest.current;
+    setKeymapFileMessage(null);
+    try {
+      const file = await pickKeymapFile();
+      if (file === null || !currentImport(session, request)) return;
       const plan = planKeymapImport(file, keymap.data, behaviorDetails, behaviorNames,
         { parameters, validBinding, equalBinding });
+      if (!keymapImportChanges(plan)) {
+        setKeymapFileMessage(keymapImportSummary(plan));
+        return;
+      }
+      setImportReview({ session, request, plan, checking: false });
+    } catch (cause) {
+      if (currentImport(session, request)) setKeymapFileMessage(cause instanceof Error ? cause.message : "読み込めませんでした。");
+    }
+  };
+  const confirmImport = async () => {
+    if (!importReview || importReview.checking || !canImportKeymap) return;
+    const { session, request, plan } = importReview;
+    if (!currentImport(session, request)) return;
+    setImportReview({ ...importReview, checking: true });
+    try {
+      // Drafts auto-apply. Never mix them with edits that a later discard would also erase.
+      const response = await session.call({ keymap: { checkUnsavedChanges: true } }, 8000, "未保存状態の確認");
+      if (!currentImport(session, request)) return;
+      const dirty = response.keymap?.checkUnsavedChanges;
+      if (dirty === true) {
+        setUnsaved(true);
+        setKeymapFileMessage("デバイスに未保存の変更があるため、読み込みを中止しました。");
+        return;
+      }
+      if (dirty !== false) throw new Error();
       setEditorMessage(null);
       setApplyFailed(false);
       setDrafts(plan.drafts);
       setNameDrafts(plan.nameDrafts);
       setKeymapFileMessage(keymapImportSummary(plan));
-    }).catch((cause) => setKeymapFileMessage(cause instanceof Error ? cause.message : "読み込めませんでした。"));
+    } catch {
+      if (currentImport(session, request)) setKeymapFileMessage("未保存の変更がないことを確認できなかったため、読み込みを中止しました。");
+    } finally {
+      if (importRequest.current === request) cancelImport();
+    }
   };
   const keymapDraft = useMemo(() => ({ drafts, nameDrafts }), [drafts, nameDrafts]);
   useAutoApply(keymapDraft, canAutoApply, applyKeymapEdits);
@@ -1050,14 +1106,16 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         {route === "#/keymap" && <>
           <button className="secondary-button" type="button" title="現在のキーマップを JSON ファイルに保存します"
             disabled={keymapBusy || editing || pendingCount > 0} onClick={exportKeymapFile}>書き出し</button>
-          <button className="secondary-button" type="button" title="JSON ファイルのキーマップを読み込み、未保存の変更として反映します"
-            disabled={!canWriteKeymap || pendingCount > 0} onClick={importKeymapFile}>読み込み</button>
+          <button className="secondary-button" type="button" title="JSON ファイルを選んで読み込む内容を確認します"
+            disabled={!canImportKeymap} onClick={() => void importKeymapFile()}>読み込み</button>
         </>}
         <button className="secondary-button" type="button" disabled={!canDiscardKeymap}
           onClick={() => void saveOrDiscard(false)}>破棄</button>
         {invalidDrafts > 0 && <p role="status" className="keymap-help">未反映のうち {invalidDrafts} 件に有効な値を入力してください。</p>}
         {editorMessage && <p role="status" className="keymap-help">{editorMessage}</p>}
         {route === "#/keymap" && keymapFileMessage && <p role="status" className="keymap-help">{keymapFileMessage}</p>}
+        {route === "#/keymap" && (unsaved || pendingCount > 0) && !keymapFileMessage &&
+          <p className="keymap-help">ファイルを読み込むには、先に変更を保存または破棄してください。</p>}
       </div>
     );
   }
@@ -1090,6 +1148,27 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     <SettingsTransitionContext.Provider value={() => confirmLeave("画面", ["processing"])}>
     <div className="app-shell">
       {modal}
+      <dialog ref={importDialog} className="settings-leave-dialog" aria-labelledby="import-title"
+        aria-describedby="import-warning" onCancel={cancelImport}>
+        {importReview && <>
+          <h2 id="import-title">キーマップの読み込み</h2>
+          <div id="import-warning">
+            <p>{keymapImportChanges(importReview.plan)}を一時反映します。</p>
+            <WarningMessage>
+              LandsFall 以外のキーボードや異なる配列から読み込むと、キーの位置やジェスチャーの割り当てがずれる場合があります。
+            </WarningMessage>
+            <p>レイヤーは並び順で対応させ、共通のキー番号だけを読み込みます。物理的な位置は照合しません。</p>
+            {importNotes && <p>{importNotes}</p>}
+          </div>
+          <p>デバイスへの反映後も「保存」するまでは「破棄」で取り消せます。</p>
+          <div className="panel-actions">
+            <button type="button" className="secondary-button" autoFocus onClick={cancelImport}>キャンセル</button>
+            <button type="button" className="primary-button" disabled={importReview.checking} onClick={() => void confirmImport()}>
+              {importReview.checking ? "未保存の変更を確認中…" : "一時反映する"}
+            </button>
+          </div>
+        </>}
+      </dialog>
       <div className="app-messages">
         {error && <p className="error" role="alert">{error}</p>}
         {!serialAvailable && <p className="notice" role="status">このブラウザでは Web Serial を利用できません。デスクトップ版の Chrome または Edge で開いてください。</p>}

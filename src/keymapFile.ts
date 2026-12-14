@@ -164,16 +164,28 @@ export function planKeymapImport(input: unknown, data: Keymap, details: Details,
   return result;
 }
 
-export function keymapImportSummary(r: KeymapImportPlan): string {
+export function keymapImportChanges(r: KeymapImportPlan): string {
   const names = Object.keys(r.nameDrafts).length;
-  const parts = [
-    r.drafts.length || names
-      ? `ファイルから ${r.drafts.length} 件のキー割り当てと ${names} 件のレイヤー名を読み込みました。未保存の変更として反映されます。内容を確認して「保存」を押してください（取り消すには「破棄」）。`
-      : "ファイルの内容は現在のキーマップと同じです。",
-  ];
-  if (r.extraLayers) parts.push(`このキーボードにない ${r.extraLayers} レイヤー分は読み込んでいません（先に「レイヤーを追加」してから読み込み直してください）。`);
-  if (r.keyMismatch) parts.push(`${r.keyMismatch} レイヤーでキー数が一致しないため、共通する位置だけ読み込みました。`);
-  if (r.unknown.size) parts.push(`このファームウェアにない動作の割り当ては読み込んでいません: ${[...r.unknown].join(", ")}。`);
-  if (r.invalid) parts.push(`値が不正な ${r.invalid} 件の割り当ては読み込んでいません。`);
+  const parts = [];
+  if (r.drafts.length) parts.push(`割り当て ${r.drafts.length} 件`);
+  if (names) parts.push(`レイヤー名 ${names} 件`);
+  return parts.join("と");
+}
+
+export function keymapImportNotes(r: KeymapImportPlan): string {
+  const parts = [];
+  if (r.extraLayers) parts.push(`接続先にない ${r.extraLayers} レイヤーは対象外です。`);
+  if (r.keyMismatch) parts.push(`${r.keyMismatch} レイヤーでキー数が異なります。`);
+  if (r.unknown.size) parts.push(`未対応の動作 ${r.unknown.size} 種類は対象外です。`);
+  if (r.invalid) parts.push(`無効な割り当て ${r.invalid} 件は対象外です。`);
   return parts.join(" ");
+}
+
+export function keymapImportSummary(r: KeymapImportPlan): string {
+  const changes = keymapImportChanges(r);
+  const summary = changes
+    ? `${changes}を読み込みました。反映後に内容を確認し、「保存」または「破棄」を選んでください。`
+    : "読み込める範囲に変更はありません。";
+  const unknown = r.unknown.size ? `未対応の動作: ${[...r.unknown].join(", ")}。` : "";
+  return [summary, keymapImportNotes(r), unknown].filter(Boolean).join(" ");
 }
