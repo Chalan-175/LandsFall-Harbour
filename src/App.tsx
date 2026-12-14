@@ -7,6 +7,7 @@ import { createSettingsRegistry, SettingsEditsContext, SettingsTransitionContext
 import MaterialIcon from "./MaterialIcon";
 import WorkspaceTabs from "./WorkspaceTabs";
 import StudioUnlockGuide from "./StudioUnlockGuide";
+import DeviceStatusBar from "./DeviceStatusBar";
 import WarningMessage from "./WarningMessage";
 import { SetupTrackpad } from "./ChannelDiagnosticsPanel";
 import { enabledSideHasAtiError } from "./atiPolicy";
@@ -36,7 +37,6 @@ import { decodeKeyTrialEvent, decodeKeyTrialReply, encodeHidSuppressionRequest, 
   KEY_TRIAL_PROTOCOL_VERSION } from "./keyTrialProtocol";
 import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
-import DeviceStatusBar from "./DeviceStatusBar";
 
 type Session = {
   close: () => Promise<void>;
