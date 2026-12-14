@@ -1,4 +1,5 @@
 import { useAutoApply, useSettingsEdit } from "./settingsEdits";
+import TrackpadFileTools from "./TrackpadFileTools";
 import ScrollRegion from "./ScrollRegion";
 import { sideStateLabel } from "./trackpadActivationProtocol";
 import { useEffect, useRef, useState } from "react";
@@ -9,7 +10,6 @@ import { decodeTrackpadReply, defaultTrackpadSettings, encodeTrackpadRequest,
   validateTrackpadSettings, trackpadProfileLabel } from "./trackpadSettingsProtocol";
 import type { TrackpadCapabilities, TrackpadSettings, TrackpadSnapshot } from "./trackpadSettingsProtocol";
 import { StudioRpcTimeoutError } from "./studioRpc";
-import TrackpadFileTools from "./TrackpadFileTools";
 import type { StudioRpcCall } from "./studioRpc";
 
 type Props = { callRpc: StudioRpcCall | null; studioUnlocked: boolean | null; active?: boolean };

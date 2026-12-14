@@ -257,6 +257,8 @@ body { overflow: hidden; }
 .app-navigation a:hover { color: #eee; background: #24262a; }
 .app-navigation a[aria-current="page"] { color: #b7cdfa; border-color: #45618e; background: #6495ed18; }
 .nav-group-label { margin: 30px 16px 10px; font-size: 10px; color: #999; }
+.settings-backup { margin: 14px 8px 0; }
+.settings-backup .keymap-help { margin: 6px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 .nav-caption { margin: 36px 16px 0; color: #777; font-size: 9px; line-height: 1.9; letter-spacing: .12em; }
 main.workspace { display: flex; flex-direction: column; flex: 1; width: 0; max-width: none; min-width: 0; min-height: 0; padding: 24px; margin: 0; }
 .screen, .tab-content { height: 100%; min-height: 0; min-width: 0; }
@@ -437,8 +439,6 @@ button.binding[aria-pressed="true"], button.physical-key[aria-pressed="true"] { 
 .exit-settings:hover .exit-settings-label, .exit-settings:focus-visible .exit-settings-label { max-width: 12em; opacity: 1; margin-right: 8px; }
 .workspace-heading { padding-right: 64px; }
 .connect-button { width: auto; min-width: 150px; justify-content: center; margin-top: 24px; }
-.settings-backup { margin: 14px 8px 0; }
-.settings-backup .keymap-help { margin: 6px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .exit-settings-label { transition: none; } }
 @media (max-width: 760px) {
   .app-body > .menu-toggle { top: 8px; left: 8px; }
