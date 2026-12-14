@@ -1,90 +1,50 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createStatusReader } from "./deviceStatus";
+import type { DeviceStatusView } from "./deviceStatus";
 import type { StudioRpcCall } from "./studioRpc";
-import { decodeTrackpadReply, encodeTrackpadRequest, TRACKPAD_SUBSYSTEM } from "./trackpadSettingsProtocol";
-import type { BatteryState, DeviceStatus } from "./trackpadSettingsProtocol";
 
-const STALE_MS = 180000;
-const EBUSY = -16;
-
-function batteryText(value: BatteryState | null): string {
-  if (!value || !value.known || value.ageMs > STALE_MS) return "—";
-  if (!value.valid) return value.result === EBUSY ? "測定待ち" : "測定不可";
-  return `${value.percent}%${value.usbPowered ? "（USB給電中）" : ""}`;
-}
-
-function low(value: BatteryState | null): boolean {
-  return !!value && value.known && value.valid && !value.usbPowered && value.ageMs <= STALE_MS && value.percent <= 20;
-}
-
-/** Firmware build and battery levels, for firmware that reports its status. */
 export default function DeviceStatusBar({ callRpc }: { callRpc: StudioRpcCall | null }) {
-  const [status, setStatus] = useState<DeviceStatus | null>(null);
+  const [view, setView] = useState<DeviceStatusView>(null);
+  const reader = useRef<ReturnType<typeof createStatusReader> | null>(null);
   useEffect(() => {
-    setStatus(null);
+    setView(null);
     if (!callRpc) return;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let index: number | null = null;
-    let busy = false;
-    const call = async (operation: "getCapabilities" | "getStatus", subsystemIndex: number) => {
-      const response = await callRpc({ custom: { call: { subsystemIndex, payload: encodeTrackpadRequest(operation) } } },
-        6000, operation === "getStatus" ? "状態の取得" : "状態の対応確認");
-      const payload = response.custom?.call?.payload;
-      if (!payload) throw new Error("トラックパッド RPC の応答がありません。");
-      return decodeTrackpadReply(payload);
+    const session = createStatusReader(callRpc, setView);
+    reader.current = session;
+    const cancelIfHidden = () => { if (document.hidden) session.cancel(); };
+    document.addEventListener("visibilitychange", cancelIfHidden);
+    // A StrictMode probe may unmount before the connection is used.
+    queueMicrotask(() => {
+      if (document.hidden) {
+        if (reader.current === session) setView({ state: "cancelled" });
+      } else void session.refresh();
+    });
+    return () => {
+      reader.current = null;
+      document.removeEventListener("visibilitychange", cancelIfHidden);
+      session.close();
     };
-    const ask = async () => {
-      if (!live || busy) return;
-      busy = true;
-      try {
-        if (index === null) {
-          const list = await callRpc({ custom: { listCustomSubsystems: {} } }, 6000, "状態の対応確認");
-          const found = list.custom?.listCustomSubsystems?.subsystems.find((s) => s.identifier === TRACKPAD_SUBSYSTEM);
-          if (!found) { live = false; return; }
-          let supported = false;
-          try {
-            const reply = await call("getCapabilities", found.index);
-            supported = reply.kind === "capabilities" && reply.capabilities.supportsStatus;
-          } catch {
-            // An incompatible protocol version: no status either.
-          }
-          if (!supported) { live = false; return; }
-          index = found.index;
-        }
-        const reply = await call("getStatus", index);
-        if (!live) return;
-        if (reply.kind !== "status") { live = false; return; }
-        setStatus(reply.status);
-      } catch {
-        // Busy or disconnected: keep the last status and try again later.
-      } finally {
-        busy = false;
-      }
-    };
-    // Each request starts a measurement and returns the previous one, so the
-    // first answers come in quick succession; afterwards once a minute.
-    let count = 0;
-    const loop = () => {
-      if (!live) return;
-      void ask().finally(() => { if (live) timer = setTimeout(loop, ++count < 3 ? 1500 : 60000); });
-    };
-    loop();
-    return () => { live = false; clearTimeout(timer); };
   }, [callRpc]);
-  if (!status) return null;
-  const sides = status.centralSide === "left"
-    ? [status.centralBattery, status.peripheralBattery]
-    : [status.peripheralBattery, status.centralBattery];
-  const known = /^[0-9a-f]{7,}$/.test(status.firmwareCommit);
-  const lowSides = sides.map(low);
+
+  if (!callRpc || !view) return null;
+  const low = view.state === "ready" && (view.left.low || view.right.low)
+    ? view.left.low && view.right.low ? "左右" : view.left.low ? "左" : "右"
+    : null;
   return (
     <>
-      <p className="keymap-help device-status" role="status">
-        ファームウェア {known ? status.firmwareCommit.slice(0, 7) : "版不明"}{status.firmwareModified ? "（開発ビルド）" : ""}
-        {" ／ "}電池 左 {batteryText(sides[0])}・右 {batteryText(sides[1])}
-      </p>
-      {(lowSides[0] || lowSides[1]) && <p className="notice" role="status">
-        {lowSides[0] && lowSides[1] ? "左右" : lowSides[0] ? "左" : "右"}の電池残量が少なくなっています。CR2032 を 2 個とも交換してください。
+      <div className="device-status">
+        <p className="keymap-help" role="status">
+          {view.state === "ready" ? <>
+            <span>ファームウェア {view.firmware}</span>
+            <span>電池 左 {view.left.text}・右 {view.right.text}</span>
+          </> : view.state === "measuring" ? "電池残量を測定しています…"
+            : view.state === "cancelled" ? "電池残量の測定を中断しました。" : "電池残量を取得できませんでした。"}
+        </p>
+        <button className="secondary-button" type="button" disabled={view.state === "measuring"}
+          onClick={() => void reader.current?.refresh()}>電池を更新</button>
+      </div>
+      {low && <p className="notice" role="status">
+        {low}の電池残量が少なくなっています。CR2032 を 2 個とも交換してください。
       </p>}
     </>
   );
