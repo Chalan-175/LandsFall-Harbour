@@ -1,433 +1,244 @@
-// Chrome on Android has WebUSB, but its Web Serial lists no USB ports on most
-// devices (only wireless ones, or nothing). There, navigator.serial is replaced
-// by a small Web Serial work-alike that drives the keyboard's USB CDC-ACM
-// interfaces through WebUSB, so the serial connection works unchanged.
-// Desktop browsers keep their own Web Serial.
+// An explicit Studio-only transport. Never replace navigator.serial: in
+// particular this adapter must not be used as a bootloader/1200-baud port.
+import { Request, Response } from "@zmkfirmware/zmk-studio-ts-client";
+import type { HarbourSerialTransport } from "./serialTransport";
 
-const CDC_COMM = 2;
-const CDC_DATA = 10;
-const SET_LINE_CODING = 0x20;
-const SET_CONTROL_LINE_STATE = 0x22;
-// ZMK Studio: core.get_device_info with request ID 0, framed. Only the
-// Studio port answers it with a frame of its own.
-const STUDIO_PROBE = Uint8Array.from([0xab, 0x1a, 0x02, 0x08, 0x01, 0xad]);
+const ZMK = { vendorId: 0x1d50, productId: 0x615e };
+const IO_MS = 1800;
+const TIMEOUT = "WebUSB の応答がありません。ケーブルと接続先を確認してください。";
+const NO_STUDIO = "LandsFall の Studio ポートを特定できません。セントラル側を接続してください。";
+type Cdc = { comm: number; data: number; input: USBEndpoint; output: USBEndpoint };
 
-type CdcFunction = {
-  comm: USBInterface | null;
-  data: { iface: USBInterface; input: USBEndpoint; output: USBEndpoint };
-};
-type Signals = { dataTerminalReady: boolean; requestToSend: boolean };
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T | null> =>
-  Promise.race([promise, sleep(ms).then(() => null)]);
-
-function errorName(error: unknown): unknown {
-  return (error as { name?: unknown } | null | undefined)?.name;
+export function androidUsbAvailable(): boolean {
+  if (typeof navigator === "undefined" || !navigator.usb?.requestDevice) return false;
+  const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform;
+  return /Android/i.test(platform || navigator.userAgent);
 }
 
-function errorDetail(error: unknown): string {
-  const named = error as { name?: string; message?: string } | null | undefined;
-  return `${named?.name ?? "Error"}: ${named?.message ?? error}`;
+// A LandsFall central can also expose a logging UART. Only consider complete,
+// adjacent ACM control + data pairs, never a bare data or HID interface.
+function candidates(config: USBConfiguration): Cdc[] {
+  const result: Cdc[] = [];
+  for (const { interfaceNumber: comm, alternate } of config.interfaces) {
+    if (alternate.interfaceClass !== 2 || alternate.interfaceSubclass !== 2) continue;
+    const data = config.interfaces.find((item) => item.interfaceNumber === comm + 1);
+    if (data?.alternate.interfaceClass !== 10) throw new Error(NO_STUDIO);
+    const bulk = data.alternate.endpoints.filter((e) => e.type === "bulk" && e.packetSize > 0);
+    const input = bulk.find((e) => e.direction === "in");
+    const output = bulk.find((e) => e.direction === "out");
+    if (!input || !output || bulk.length !== 2) throw new Error(NO_STUDIO);
+    result.push({ comm, data: data.interfaceNumber, input, output });
+  }
+  if (result.length < 1 || result.length > 2) throw new Error(NO_STUDIO);
+  return result;
 }
 
-function wanted(): boolean {
-  if (typeof navigator === "undefined" || !navigator.usb) return false;
-  if (/[?&]webusb=1\b/.test(location.search)) return true;
-  const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? "";
-  return /Android/i.test(platform) || /Android/i.test(navigator.userAgent ?? "");
+class UsbTimeout extends Error {}
+
+async function bounded<T>(operation: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancel: (() => void) | undefined;
+  try {
+    return await Promise.race([operation, new Promise<never>((_, reject) => {
+      cancel = () => reject(new Error("WebUSB の接続を終了しました。"));
+      timer = setTimeout(() => reject(new UsbTimeout(TIMEOUT)), ms);
+      signal?.addEventListener("abort", cancel, { once: true });
+      if (signal?.aborted) cancel();
+    })]);
+  } finally {
+    clearTimeout(timer);
+    if (cancel) signal?.removeEventListener("abort", cancel);
+  }
 }
 
-// The CDC-ACM functions of a configuration, in interface order: each data
-// interface (bulk endpoints) with the communication interface before it
-// (line coding, DTR). A ZMK keyboard can have several, e.g. a log/shell port
-// and the Studio port.
-function findAll(device: USBDevice): CdcFunction[] {
-  const config = device.configuration ?? device.configurations?.[0];
-  if (!config) return [];
-  const out: CdcFunction[] = [];
-  let comm: USBInterface | null = null;
-  for (const iface of config.interfaces) {
-    const alt = iface.alternate ?? iface.alternates?.[0];
-    if (!alt) continue;
-    if (alt.interfaceClass === CDC_COMM) comm = iface;
-    if (alt.interfaceClass === CDC_DATA) {
-      const endpoints = alt.endpoints ?? [];
-      const input = endpoints.find((e) => e.direction === "in" && e.type === "bulk");
-      const output = endpoints.find((e) => e.direction === "out" && e.type === "bulk");
-      if (input && output) out.push({ comm, data: { iface, input, output } });
-      comm = null;
-    }
+function checkWrite(result: USBOutTransferResult, expected: number) {
+  // A short transfer may already have reached the keyboard. Never retry it.
+  if (result.status !== "ok" || result.bytesWritten !== expected) {
+    throw new Error("WebUSB の送信が完了しませんでした。再接続して設定を確認してください。");
   }
-  return out;
 }
 
-const isSerial = (device: USBDevice) => findAll(device).length > 0;
+function bytes(result: USBInTransferResult): Uint8Array {
+  if (result.status !== "ok" || !result.data) throw new Error("WebUSB の受信に失敗しました。");
+  return new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength);
+}
 
-// Devices this page has open, closed when it is hidden for good.
-const opened = new Set<USBDevice>();
-
-class WebUsbSerialPort extends EventTarget {
-  readonly device: USBDevice;
-  private streams: { readable: ReadableStream<Uint8Array> | null; writable: WritableStream<Uint8Array> | null } =
-    { readable: null, writable: null };
-  private cdc: CdcFunction | null = null;
-  // At most one IN transfer per endpoint: one left waiting by a timed-out
-  // probe is handed to the next reader instead of racing it for data.
-  private pendingIn = new Map<number, Promise<USBInTransferResult>>();
-  private readController: ReadableStreamDefaultController<Uint8Array> | null = null;
-  private opened = false;
-  private closing = false;
-  private signals: Signals = { dataTerminalReady: true, requestToSend: true };
-
-  constructor(device: USBDevice) {
-    super();
-    this.device = device;
+// Nonzero, per-attempt IDs keep stale probes distinct from the client's first
+// request (ID 0). Reject partial frames, log text and unrelated replies.
+function probeFrame(requestId: number) {
+  const frame = [0xab];
+  for (const byte of Request.encode({ requestId, core: { getDeviceInfo: true } }).finish()) {
+    if (byte >= 0xab && byte <= 0xad) frame.push(0xac);
+    frame.push(byte);
   }
+  return new Uint8Array([...frame, 0xad]);
+}
 
-  // As in Web Serial: while open, a cancelled or closed stream is replaced by
-  // a fresh one, so the page can release its reader and still close the port.
-  get readable(): ReadableStream<Uint8Array> | null {
-    if (!this.opened) return null;
-    return this.streams.readable ??= this.makeReadable();
-  }
-
-  get writable(): WritableStream<Uint8Array> | null {
-    if (!this.opened) return null;
-    return this.streams.writable ??= this.makeWritable();
-  }
-
-  getInfo(): SerialPortInfo {
-    return { usbVendorId: this.device.vendorId, usbProductId: this.device.productId };
-  }
-
-  private async lineState(): Promise<void> {
-    if (!this.cdc?.comm) return;
-    await this.device.controlTransferOut({ requestType: "class", recipient: "interface", request: SET_CONTROL_LINE_STATE,
-      value: (this.signals.dataTerminalReady ? 1 : 0) | (this.signals.requestToSend ? 2 : 0),
-      index: this.cdc.comm.interfaceNumber });
-  }
-
-  async open(options: SerialOptions): Promise<void> {
-    if (this.opened) throw new DOMException("The port is already open.", "InvalidStateError");
-    const baudRate = options?.baudRate;
-    if (!Number.isInteger(baudRate) || baudRate <= 0) throw new TypeError("baudRate is required.");
-    const device = this.device;
-    // Android can refuse the first attempt right after the permission prompt
-    // or while it releases the interfaces; retry a few times before failing.
-    let cdc: CdcFunction | null = null;
-    let failure: { stage: "open" | "configuration" | "claim"; error: unknown } | null = null;
-    for (let attempt = 0; attempt < 4 && !cdc; attempt++) {
-      if (attempt) await sleep(250 * attempt);
-      let stage: "open" | "configuration" | "claim" = "open";
-      try {
-        if (!device.opened) await device.open();
-        opened.add(device);
-        stage = "configuration";
-        if (!device.configuration) await device.selectConfiguration(device.configurations[0].configurationValue);
-        const all = findAll(device);
-        if (!all.length) {
-          throw new DOMException("このUSB機器にはシリアル（CDC）の入出力がありません。別の機器を選んでいないか確認してください。", "NotFoundError");
-        }
-        stage = "claim";
-        cdc = all.length === 1 || baudRate === 1200 ? await this.claim(all[0]) : await this.pick(all, baudRate);
-      } catch (error) {
-        if (errorName(error) === "NotFoundError") throw error;
-        failure = { stage, error };
-        // Permission refused, or the device held by another tab: retrying does not help.
-        if (errorName(error) === "SecurityError") break;
-        try { await device.close(); } catch { /* Nothing to release. */ }
-      }
-    }
-    if (!cdc) {
-      const { stage, error } = failure!;
-      if (errorName(error) === "SecurityError") {
-        throw new DOMException(`USB 機器を開く許可がありません（${(error as Error).message}）。Harbour を開いているほかのタブを閉じ、ケーブルを挿し直してから、もう一度押してください。Android の確認画面が出たら「許可」を選んでください。`, "SecurityError");
-      }
-      const what = { open: "USB 機器を開けませんでした", configuration: "USB の構成を選べませんでした", claim: "USB の入出力を確保できませんでした" }[stage];
-      throw new DOMException(`${what}（${errorDetail(error)}）。ケーブルを挿し直し、ほかのアプリがキーボードを使っていないか確認してから、もう一度押してください。`, "NetworkError");
-    }
-    this.cdc = cdc;
-    this.opened = true;
+async function probe(device: USBDevice, cdc: Cdc, signal: AbortSignal): Promise<boolean> {
+  const id = 0x10000 + crypto.getRandomValues(new Uint16Array(1))[0];
+  const frame = probeFrame(id);
+  checkWrite(await bounded(device.transferOut(cdc.output.endpointNumber, frame), IO_MS, signal), frame.length);
+  let payload: number[] | undefined;
+  let escaped = false;
+  const deadline = performance.now() + 850;
+  while (performance.now() < deadline) {
+    signal.throwIfAborted();
+    const transfer = device.transferIn(cdc.input.endpointNumber, cdc.input.packetSize);
+    let packet;
     try {
-      await this.configure(cdc, baudRate);
-    } catch {
-      // A device that restarts on this line coding (1200 bps touch) may not answer.
-    }
-  }
-
-  // 8 data bits, 1 stop bit, no parity; then raise DTR and RTS as Web Serial does.
-  private async configure(cdc: CdcFunction, baudRate: number): Promise<void> {
-    if (!cdc.comm) return;
-    const coding = new Uint8Array([baudRate & 0xff, (baudRate >> 8) & 0xff, (baudRate >> 16) & 0xff, (baudRate >>> 24) & 0xff, 0, 0, 8]);
-    const index = cdc.comm.interfaceNumber;
-    await this.device.controlTransferOut({ requestType: "class", recipient: "interface", request: SET_LINE_CODING, value: 0, index }, coding);
-    await this.device.controlTransferOut({ requestType: "class", recipient: "interface", request: SET_CONTROL_LINE_STATE,
-      value: (this.signals.dataTerminalReady ? 1 : 0) | (this.signals.requestToSend ? 2 : 0), index });
-  }
-
-  // Claims a function. Without its communication interface the line coding
-  // cannot be set, but the data interface alone still carries the bytes.
-  private async claim(cdc: CdcFunction): Promise<CdcFunction> {
-    const out = { ...cdc };
-    if (out.comm) {
-      try { await this.device.claimInterface(out.comm.interfaceNumber); } catch { out.comm = null; }
-    }
-    try {
-      await this.device.claimInterface(out.data.iface.interfaceNumber);
+      packet = bytes(await bounded(transfer, deadline - performance.now(), signal));
     } catch (error) {
-      if (out.comm) try { await this.device.releaseInterface(out.comm.interfaceNumber); } catch { /* Not claimed. */ }
+      // A silent log port is normal. Releasing its interface cancels the
+      // pending transfer; never recycle that read into the Studio stream.
+      if (error instanceof UsbTimeout) return false;
       throw error;
     }
-    return out;
-  }
-
-  private takeIn(endpoint: number, size: number): Promise<USBInTransferResult> {
-    let promise = this.pendingIn.get(endpoint);
-    if (promise) this.pendingIn.delete(endpoint);
-    else promise = this.device.transferIn(endpoint, size);
-    return promise;
-  }
-
-  // Waits up to ms for IN data; on timeout the transfer stays pending for the next reader.
-  private async readFor(cdc: CdcFunction, ms: number): Promise<USBInTransferResult | null> {
-    const endpoint = cdc.data.input.endpointNumber;
-    const size = Math.max(64, cdc.data.input.packetSize || 64);
-    const promise = this.takeIn(endpoint, size);
-    promise.catch(() => {});
-    const result = await withTimeout(promise, ms);
-    if (result === null) this.pendingIn.set(endpoint, promise);
-    return result;
-  }
-
-  private async release(cdc: CdcFunction): Promise<void> {
-    this.pendingIn.delete(cdc.data.input.endpointNumber);
-    for (const iface of [cdc.data.iface, cdc.comm]) {
-      if (iface) try { await this.device.releaseInterface(iface.interfaceNumber); } catch { /* Not claimed. */ }
-    }
-  }
-
-  // Several serial functions: use the one that answers a Studio request,
-  // trying the last first (ZMK adds the Studio port after the log port).
-  // When none answers, keep the last one that could be claimed.
-  private async pick(all: CdcFunction[], baudRate: number): Promise<CdcFunction> {
-    const device = this.device;
-    let fallback: CdcFunction | null = null;
-    let failure: unknown = null;
-    for (const candidate of [...all].reverse()) {
-      let cdc: CdcFunction;
-      try { cdc = await this.claim(candidate); } catch (error) { failure = error; continue; }
-      let answered = false;
-      try {
-        try { await this.configure(cdc, baudRate); } catch { /* Answers without it too. */ }
-        const sent = device.transferOut(cdc.data.output.endpointNumber, STUDIO_PROBE);
-        sent.catch(() => {});
-        await withTimeout(sent, 300);
-        let started = false;
-        for (const until = Date.now() + 500; Date.now() < until && !answered; ) {
-          const result = await this.readFor(cdc, until - Date.now());
-          if (!result) break;
-          const bytes = result.data ? new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength) : new Uint8Array();
-          for (const b of bytes) {
-            if (b === 0xab) started = true;
-            else if (b === 0xad && started) answered = true;
-          }
-        }
-      } catch { /* Not this one. */ }
-      if (answered) {
-        if (fallback) await this.release(fallback);
-        // Let the rest of the answer arrive and drop it, so the page starts clean.
-        await this.drain(cdc);
-        return cdc;
+    if (!packet.length) throw new Error(NO_STUDIO);
+    for (const byte of packet) {
+      if (!escaped && byte === 0xab) { payload = []; continue; }
+      if (!payload) continue;
+      if (!escaped && byte === 0xac) { escaped = true; continue; }
+      if (!escaped && byte === 0xad) {
+        const { requestResponse: reply } = Response.decode(new Uint8Array(payload));
+        if (reply?.requestId === id && reply.core?.getDeviceInfo?.name === "LandsFall") return true;
+        payload = undefined;
+        continue;
       }
-      if (!fallback) fallback = cdc;
-      else await this.release(cdc);
+      escaped = false;
+      if (payload.length >= 512) throw new Error(NO_STUDIO);
+      payload.push(byte);
     }
-    if (fallback) return fallback;
-    throw failure ?? new DOMException("No serial function could be claimed.", "NetworkError");
   }
+  return false;
+}
 
-  private async drain(cdc: CdcFunction): Promise<void> {
-    while (await this.readFor(cdc, 60)) { /* Dropped. */ }
+async function selectStudio(device: USBDevice, signal: AbortSignal): Promise<Cdc> {
+  if (!device.configuration) {
+    if (device.configurations.length !== 1) throw new Error(NO_STUDIO);
+    await device.selectConfiguration(device.configurations[0].configurationValue);
   }
-
-  private makeReadable(): ReadableStream<Uint8Array> {
-    const device = this.device;
-    const input = this.cdc!.data.input;
-    const size = Math.max(64, input.packetSize || 64);
-    let failures = 0;
-    const stream: ReadableStream<Uint8Array> = new ReadableStream<Uint8Array>({
-      start: (controller) => { this.readController = controller; },
-      pull: async (controller) => {
-        for (;;) {
-          let result: USBInTransferResult;
-          try {
-            result = await this.takeIn(input.endpointNumber, size);
-            failures = 0;
-          } catch (error) {
-            // A transfer error on a device that is still there is retried;
-            // closing or unplugging ends the stream quietly.
-            if (!this.closing && this.opened && device.opened && ++failures <= 3) {
-              await sleep(50 * failures);
-              try { await device.clearHalt("in", input.endpointNumber); } catch { /* Retry anyway. */ }
-              continue;
-            }
-            if (this.streams.readable === stream) this.streams.readable = null;
-            if (this.closing || !this.opened || !device.opened) {
-              try { controller.close(); } catch { /* Already cancelled. */ }
-            } else {
-              this.lost();
-              try { controller.error(this.describe("USB からの受信に失敗しました", error)); } catch { /* Already cancelled. */ }
-            }
-            return;
-          }
-          if (result.status === "stall") {
-            try { await device.clearHalt("in", input.endpointNumber); } catch { /* Next read retries. */ }
-            continue;
-          }
-          if (result.data && result.data.byteLength) {
-            const bytes = new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength).slice();
-            try { controller.enqueue(bytes); } catch { /* Cancelled meanwhile: dropped. */ }
-            return;
-          }
-        }
-      },
-      cancel: () => { if (this.streams.readable === stream) this.streams.readable = null; },
-    });
-    return stream;
-  }
-
-  private makeWritable(): WritableStream<Uint8Array> {
-    const device = this.device;
-    const output = this.cdc!.data.output;
-    const done = () => { if (this.streams.writable === stream) this.streams.writable = null; };
-    const stream: WritableStream<Uint8Array> = new WritableStream<Uint8Array>({
-      write: async (chunk) => {
-        const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-        for (let at = 0, failures = 0; at < bytes.length; ) {
-          const piece = bytes.subarray(at, at + 4096);
-          let result: USBOutTransferResult;
-          try {
-            result = await device.transferOut(output.endpointNumber, piece as Uint8Array<ArrayBuffer>);
-          } catch (error) {
-            if (!this.closing && device.opened && ++failures <= 3) {
-              await sleep(50 * failures);
-              try { await device.clearHalt("out", output.endpointNumber); } catch { /* Retry anyway. */ }
-              continue;
-            }
-            const reason = this.describe("USB への送信に失敗しました", error);
-            // The page waits on the readable side: let it see why.
-            try { this.readController?.error(reason); } catch { /* Already closed. */ }
-            throw reason;
-          }
-          if (result.status === "stall") { await device.clearHalt("out", output.endpointNumber); continue; }
-          at += result.bytesWritten || piece.length;
-        }
-      },
-      close: done,
-      abort: done,
-    });
-    return stream;
-  }
-
-  async setSignals(signals: Partial<Signals> = {}): Promise<void> {
-    if (!this.opened) throw new DOMException("The port is closed.", "InvalidStateError");
-    for (const key of ["dataTerminalReady", "requestToSend"] as const) {
-      if (key in signals) this.signals[key] = !!signals[key];
+  signal.throwIfAborted();
+  if (!device.configuration) throw new Error(NO_STUDIO);
+  const pairs = candidates(device.configuration);
+  for (const { comm, data } of pairs) {
+    for (const index of [comm, data]) {
+      signal.throwIfAborted();
+      await device.claimInterface(index);
     }
-    await this.lineState();
+    // Web Serial uses 12500 baud, 8-N-1, DTR and RTS.
+    const setup = { requestType: "class", recipient: "interface", index: comm } as const;
+    const coding = new Uint8Array([0xd4, 0x30, 0, 0, 0, 0, 8]);
+    signal.throwIfAborted();
+    checkWrite(await device.controlTransferOut({ ...setup, request: 0x20, value: 0 }, coding), coding.length);
+    signal.throwIfAborted();
+    checkWrite(await device.controlTransferOut({ ...setup, request: 0x22, value: 3 }), 0);
   }
-
-  async getSignals(): Promise<SerialInputSignals> {
-    return { dataCarrierDetect: false, clearToSend: false, ringIndicator: false, dataSetReady: false };
-  }
-
-  async close(): Promise<void> {
-    if (!this.opened) throw new DOMException("The port is already closed.", "InvalidStateError");
-    if (this.streams.readable?.locked || this.streams.writable?.locked) {
-      throw new DOMException("The port has a locked stream.", "InvalidStateError");
+  signal.throwIfAborted();
+  const matches = await Promise.all(pairs.map((pair) => probe(device, pair, signal)));
+  if (matches.filter(Boolean).length !== 1) throw new Error(NO_STUDIO);
+  for (const [index, pair] of pairs.entries()) {
+    if (matches[index]) continue;
+    for (const number of [pair.data, pair.comm]) {
+      signal.throwIfAborted();
+      await device.releaseInterface(number);
     }
-    this.closing = true;
-    try {
-      try { await this.streams.readable?.cancel(); } catch { /* Already gone. */ }
-      try { await this.streams.writable?.abort(); } catch { /* Already gone. */ }
-      if (this.device.opened) {
-        try { this.signals.dataTerminalReady = false; await this.lineState(); } catch { /* Unplugged or restarting. */ }
-        if (this.cdc) await this.release(this.cdc);
-        try { await this.device.close(); } catch { /* Unplugged. */ }
-        opened.delete(this.device);
+  }
+  return pairs[matches.indexOf(true)];
+}
+
+// Do not reopen a device whose previous open or close hasn't settled.
+const active = new WeakSet<USBDevice>();
+
+export async function connectAndroidUsb(): Promise<HarbourSerialTransport> {
+  const usb = navigator.usb;
+  let leftPage = false;
+  const hide = () => { leftPage = true; };
+  window.addEventListener("pagehide", hide);
+  let device: USBDevice;
+  try {
+    device = await usb.requestDevice({ filters: [ZMK] });
+  } finally {
+    window.removeEventListener("pagehide", hide);
+  }
+  if (leftPage) throw new Error("WebUSB の機器選択を中止しました。");
+  if (device.vendorId !== ZMK.vendorId || device.productId !== ZMK.productId) throw new Error(NO_STUDIO);
+  if (device.opened || active.has(device)) throw new Error("この USB 機器は使用中です。");
+  active.add(device);
+  const abortController = new AbortController();
+  const { signal } = abortController;
+  let emptyPackets = 0;
+  let source: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let sink: WritableStreamDefaultController | undefined;
+  let closing: Promise<void> | undefined;
+  let lost = false;
+  const opening = Promise.resolve().then(() => device.open());
+  const close = (): Promise<void> => {
+    if (closing) return closing;
+    // close() aborts pending WebUSB transfers and releases every claimed
+    // interface, including a control-only claim if data setup failed.
+    const released = opening.catch(() => {}).then(async () => {
+      if (device.opened) {
+        try { await device.close(); } catch (error) { if (!lost) throw error; }
       }
-    } finally {
-      this.streams = { readable: null, writable: null };
-      this.pendingIn.clear();
-      this.opened = this.closing = false;
-      this.signals = { dataTerminalReady: true, requestToSend: true };
-    }
+      active.delete(device);
+    });
+    closing = bounded(released, IO_MS);
+    abortController.abort();
+    source?.error(signal.reason);
+    sink?.error(signal.reason);
+    return closing;
+  };
+  const stop = () => { void close().catch(() => { /* App awaits the same close promise. */ }); };
+  const onLost = (event: USBConnectionEvent) => {
+    if (event.device === device) { lost = true; stop(); }
+  };
+  usb.addEventListener("disconnect", onLost, { signal });
+  window.addEventListener("pagehide", stop, { signal });
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    await bounded(opening, IO_MS, signal);
+    signal.throwIfAborted();
+    const port = await bounded(selectStudio(device, signal), 4500, signal);
+    signal.throwIfAborted();
+    return {
+      label: "WebUSB: LandsFall",
+      abortController,
+      close,
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) { source = controller; },
+        // Silence is legitimate on an idle keyboard. Studio RPC separately
+        // bounds each request and closes the transport on a missing reply.
+        async pull(controller) {
+          try {
+            signal.throwIfAborted();
+            const chunk = bytes(await device.transferIn(port.input.endpointNumber, port.input.packetSize));
+            // A single zero-length packet may terminate a full-size USB transfer.
+            if (!chunk.length) {
+              if (++emptyPackets > 1) throw new Error("WebUSB の受信が停止しました。");
+              return;
+            }
+            emptyPackets = 0;
+            if (!signal.aborted) controller.enqueue(chunk);
+          } catch (error) { stop(); throw error; }
+        },
+        cancel: close,
+      }),
+      writable: new WritableStream<Uint8Array>({
+        start(controller) { sink = controller; },
+        async write(chunk) {
+          if (!chunk.length) return; // Empty fragment from Studio's framing encoder.
+          try {
+            signal.throwIfAborted();
+            checkWrite(await bounded(device.transferOut(port.output.endpointNumber, new Uint8Array(chunk)), IO_MS, signal), chunk.length);
+          } catch (error) { stop(); throw error; }
+        },
+        close,
+        abort: close,
+      }),
+    };
+  } catch (error) {
+    await close();
+    if (error instanceof DOMException && error.name === "NotFoundError") throw new Error(NO_STUDIO);
+    throw error;
   }
-
-  private describe(what: string, error: unknown): DOMException {
-    return new DOMException(`${what}（${errorDetail(error)}）。ケーブルを挿し直してから、もう一度接続してください。`, "NetworkError");
-  }
-
-  lost(): void {
-    this.opened = false;
-    this.streams = { readable: null, writable: null };
-  }
-
-  async forget(): Promise<void> {
-    if (this.opened) try { await this.close(); } catch { /* Best effort. */ }
-    await this.device.forget?.();
-  }
-}
-
-const ports = new WeakMap<USBDevice, WebUsbSerialPort>();
-function portOf(device: USBDevice): WebUsbSerialPort {
-  let port = ports.get(device);
-  if (!port) {
-    port = new WebUsbSerialPort(device);
-    ports.set(device, port);
-  }
-  return port;
-}
-
-class WebUsbSerial extends EventTarget {
-  async requestPort(options: SerialPortRequestOptions = {}): Promise<WebUsbSerialPort> {
-    const filters = (options.filters ?? []).map((filter) => {
-      const out: USBDeviceFilter = {};
-      if (filter.usbVendorId !== undefined) out.vendorId = filter.usbVendorId;
-      if (filter.usbProductId !== undefined) out.productId = filter.usbProductId;
-      return out;
-    }).filter((filter) => Object.keys(filter).length);
-    // Without filters, list ZMK keyboards and USB devices with a serial (CDC) interface.
-    const device = await navigator.usb.requestDevice({ filters: filters.length ? filters
-      : [{ vendorId: 0x1d50, productId: 0x615e }, { classCode: CDC_COMM }, { classCode: CDC_DATA }] });
-    if (!isSerial(device)) throw new DOMException("選んだUSB機器にはシリアル（CDC）の入出力がありません。", "NotFoundError");
-    return portOf(device);
-  }
-
-  async getPorts(): Promise<WebUsbSerialPort[]> {
-    return (await navigator.usb.getDevices()).filter(isSerial).map(portOf);
-  }
-}
-
-/** On Chrome for Android, replaces navigator.serial with the WebUSB serial
- * work-alike. Call before anything reads navigator.serial. */
-export function installAndroidUsbSerial(): boolean {
-  if (!wanted()) return false;
-  const serial = new WebUsbSerial();
-  navigator.usb.addEventListener("connect", (event) => {
-    if (isSerial(event.device)) serial.dispatchEvent(Object.assign(new Event("connect"), { port: portOf(event.device) }));
-  });
-  navigator.usb.addEventListener("disconnect", (event) => {
-    const port = ports.get(event.device);
-    if (!port) return;
-    port.lost();
-    port.dispatchEvent(new Event("disconnect"));
-    serial.dispatchEvent(Object.assign(new Event("disconnect"), { port }));
-  });
-  addEventListener("pagehide", () => {
-    for (const device of opened) void device.close().catch(() => { /* Gone. */ });
-  });
-  Object.defineProperty(navigator, "serial", { value: serial, configurable: true });
-  return true;
 }
