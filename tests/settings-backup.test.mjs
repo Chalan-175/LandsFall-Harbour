@@ -70,14 +70,14 @@ test("only supported travel thresholds can be restored, including zero omitted o
 });
 
 test("nested values omitted by an earlier file are retained; explicit zero and false are not omissions", () => {
-  const extended = { ...current, touchAssist: { typingGuardMs: 180, edgeTypingGuardDisabled: true } };
-  const supported = { ...caps, touchAssist: { typingGuardMs: range(10, 500), edgeTypingGuardMs: range(1, 500) } };
+  const extended = { ...current, touchAssist: { cursorInertiaStrengthPercent: 180, cursorInertiaDisabled: true } };
+  const supported = { ...caps, touchAssist: { cursorInertiaStrengthPercent: range(10, 500), supportsCursorInertia: true } };
   const apply = fields => parseTrackpadFile(single(fields), extended, 0, supported);
   assert.deepEqual(apply({ invertY: true }).touchAssist, extended.touchAssist);
-  assert.deepEqual(apply({ touchAssist: { typingGuardMs: 0 } }).touchAssist, { typingGuardMs: 0, edgeTypingGuardDisabled: true });
-  assert.deepEqual(apply({ touchAssist: { edgeTypingGuardDisabled: false } }).touchAssist,
-    { typingGuardMs: 180, edgeTypingGuardDisabled: false });
-  for (const touchAssist of [null, {}, [], { edgeTypingGuardDisabled: 1 }, { typingGuardMs: -1 }, { other: false }]) {
+  assert.deepEqual(apply({ touchAssist: { cursorInertiaStrengthPercent: 0 } }).touchAssist, { cursorInertiaStrengthPercent: 0, cursorInertiaDisabled: true });
+  assert.deepEqual(apply({ touchAssist: { cursorInertiaDisabled: false } }).touchAssist,
+    { cursorInertiaStrengthPercent: 180, cursorInertiaDisabled: false });
+  for (const touchAssist of [null, {}, [], { cursorInertiaDisabled: 1 }, { cursorInertiaStrengthPercent: -1 }, { other: false }]) {
     assert.throws(() => apply({ touchAssist }));
   }
 });
