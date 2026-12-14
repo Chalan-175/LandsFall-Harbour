@@ -4,8 +4,8 @@ import protobuf from "protobufjs/minimal.js";
 import type { Writer as ProtoWriter } from "protobufjs/minimal.js";
 
 import { decodeTouchAssistCapabilities, decodeTouchAssistSettings, encodeTouchAssistSettings,
-  equalTouchAssistSettings, validateTouchAssistSettings } from "./touchAssist";
-import type { TouchAssistCapabilities, TouchAssistSettings } from "./touchAssist";
+  equalTouchAssistSettings, validateTouchAssistSettings } from "./touchAssist.ts";
+import type { TouchAssistCapabilities, TouchAssistSettings } from "./touchAssist.ts";
 
 const { Reader, Writer } = protobuf;
 
@@ -32,7 +32,7 @@ export type TrackpadSettings = {
   inertiaDecayPercent: number;
   inertiaMaxDurationMs: number;
   inertiaInitialVelocityPercent: number;
-  /** Absent means the firmware defaults. */
+  /** Omitted fields leave the corresponding setting untouched. */
   touchAssist?: TouchAssistSettings;
 };
 
@@ -41,6 +41,8 @@ export type TrackpadCapabilities = {
   supportsSettings: boolean;
   bleProfileCount: number;
   schemaVersion: number;
+  /** Present when the firmware reports the touch assists. */
+  touchAssist?: TouchAssistCapabilities;
   cursorSensitivityPercent: NumericRange;
   scrollSpeedPercent: NumericRange;
   scrollStartTenthsMm?: NumericRange;
@@ -56,8 +58,6 @@ export type TrackpadCapabilities = {
   driverScrollDivisor: number;
   driverInertiaTriggerMs: number;
   driverInertiaTickMs: number;
-  /** Present when the firmware reports the touch assists. */
-  touchAssist?: TouchAssistCapabilities;
 };
 
 export type TrackpadSnapshot = {
@@ -241,6 +241,8 @@ function parseCapabilities(bytes: Uint8Array): TrackpadCapabilities {
     supportsSettings: numberAt(record, 2) !== 0,
     bleProfileCount,
     schemaVersion: numberAt(record, 4),
+    touchAssist: decodeTouchAssistCapabilities((field) => numberAt(record, field),
+      (field) => { const body = bytesAt(record, field); return body ? parseRange(body) : null; }),
     cursorSensitivityPercent: range(5, "感度範囲"),
     scrollSpeedPercent: range(6, "スクロール速度範囲"),
     ...(record.has(22) ? { scrollStartTenthsMm: range(22, "スクロール開始距離範囲") } : {}),
@@ -256,8 +258,6 @@ function parseCapabilities(bytes: Uint8Array): TrackpadCapabilities {
     driverScrollDivisor: numberAt(record, 15),
     driverInertiaTriggerMs: numberAt(record, 16),
     driverInertiaTickMs: numberAt(record, 17),
-    touchAssist: decodeTouchAssistCapabilities((field) => numberAt(record, field),
-      (field) => { const body = bytesAt(record, field); return body ? parseRange(body) : null; }),
   };
 }
 
@@ -279,7 +279,7 @@ function parseSettings(bytes: Uint8Array): TrackpadSettings {
     inertiaDecayPercent: numberAt(record, 12),
     inertiaMaxDurationMs: numberAt(record, 13),
     inertiaInitialVelocityPercent: numberAt(record, 14),
-    touchAssist: decodeTouchAssistSettings((field) => numberAt(record, field)),
+    touchAssist: decodeTouchAssistSettings((field) => record.has(field) ? numberAt(record, field) : undefined),
   };
 }
 
