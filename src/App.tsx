@@ -24,6 +24,7 @@ import { connectSerial } from "./serialTransport";
 import BindingParameters from "./BindingParameters";
 import { bindingLabel, parameters, accepts, defaultParameter } from "./keymapPresentation";
 import ScrollRegion from "./ScrollRegion";
+import FirmwarePanel from "./FirmwarePanel";
 import PointerPlayground from "./PointerPlayground";
 import TrackpadSettingsPanel from "./TrackpadSettingsPanel";
 import HostBaseLayerPanel from "./HostBaseLayerPanel";
@@ -36,7 +37,6 @@ import { decodeKeyTrialEvent, decodeKeyTrialReply, encodeHidSuppressionRequest, 
   KEY_TRIAL_PROTOCOL_VERSION } from "./keyTrialProtocol";
 import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
-import FirmwarePanel from "./FirmwarePanel";
 
 type Session = {
   close: () => Promise<void>;
@@ -1067,8 +1067,8 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         <p>USBケーブルでLandsFallのセントラル側を接続してください</p>
         <button className="primary-button connect-button" type="button" disabled={!serialAvailable || isLoading || isClosing || closeFailed}
           onClick={() => void connect()}>{isClosing ? "接続を終了中…" : isLoading ? "接続中…" : "USB で接続"}</button>
-        <FirmwarePanel />
       </main>}
+      {!deviceName && !isLoading && !isClosing && !closeFailed && <FirmwarePanel />}
       {deviceName && studioUnlocked === false && <StudioUnlockGuide />}
       {deviceName && studioUnlocked === null && <main className="connection-gate" role="status">Studio のロック状態を確認しています。</main>}
       <div className={`app-body ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${menuOpen ? "mobile-menu-open" : ""}`} hidden={!deviceName || studioUnlocked !== true} inert={!deviceName || studioUnlocked !== true}>
