@@ -950,8 +950,9 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const atiError = ati.sides.some(side => side.error);
   const trackpadBlocked = enabledSideHasAtiError(activationMask, ati.sides.map(side => side.error));
 
-  const serialAvailable = typeof navigator !== "undefined" && !!navigator.serial?.requestPort;
+  const nativeSerialAvailable = typeof navigator !== "undefined" && !!navigator.serial?.requestPort;
   const webUsbAvailable = androidUsbAvailable();
+  const serialAvailable = nativeSerialAvailable || webUsbAvailable;
 
   function stageLayerName(layer: Keymap["layers"][number], value: string) {
     setNameDrafts(previous => {
@@ -1063,16 +1064,16 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       {modal}
       <div className="app-messages">
         {error && <p className="error" role="alert">{error}</p>}
-        {!serialAvailable && !webUsbAvailable && <p className="notice" role="status">このブラウザでは USB 接続を利用できません。デスクトップ版の Chrome / Edge、または Android 版の Chrome で開いてください。</p>}
+        {!serialAvailable && <p className="notice" role="status">このブラウザでは Web Serial を利用できません。デスクトップ版の Chrome または Edge で開いてください。</p>}
         {navigating && !dialogOpen && <p role="status">画面を切り替えています。キー試験の動作中は終了を確認します…</p>}
       </div>
       {!deviceName && <main className="connection-gate" aria-label="接続案内">
         <h1>接続してください</h1>
         <p>USBケーブルでLandsFallのセントラル側を接続してください</p>
-        {(serialAvailable || !webUsbAvailable) && <button className="primary-button connect-button" type="button" disabled={!serialAvailable || isLoading || isClosing || closeFailed}
+        {(nativeSerialAvailable || !webUsbAvailable) && <button className="primary-button connect-button" type="button" disabled={!serialAvailable || isLoading || isClosing || closeFailed}
           onClick={() => void connect()}>{isClosing ? "接続を終了中…" : connecting === "serial" ? "接続中…" : "USB で接続"}</button>}
         {webUsbAvailable && <>
-          <p className="connection-gate-help">{serialAvailable ? "一覧に表示されない場合は、" : ""}Android 用の WebUSB 接続を試せます。</p>
+          <p className="connection-gate-help">{nativeSerialAvailable ? "一覧に表示されない場合は、" : ""}Android 用の WebUSB 接続を試せます。</p>
           <button className="secondary-button connect-button" type="button" disabled={isLoading || isClosing || closeFailed}
             onClick={() => void connect(true)}>{connecting === "webusb" ? "WebUSB 接続中…" : "WebUSB で接続（試験版）"}</button>
         </>}
