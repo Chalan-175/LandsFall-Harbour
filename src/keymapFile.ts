@@ -1,6 +1,7 @@
 // Keymap export/import as a JSON file. Imported bindings become unsaved
 // drafts; behaviors are matched by display name so files survive firmware
 // builds that renumber behavior ids.
+import { landsfallPhysicalKeyCount } from "./trackpadGestures.ts";
 import type { Keymap } from "@zmkfirmware/zmk-studio-ts-client/keymap";
 import type { BehaviorParameterValueDescription, GetBehaviorDetailsResponse } from "@zmkfirmware/zmk-studio-ts-client/behaviors";
 
@@ -101,17 +102,24 @@ export function planKeymapImport(input: unknown, data: Keymap, details: Details,
   if (file.version !== VERSION) throw new Error(`対応していないファイル形式です (version ${file.version})。`);
   const fileLayers = file.layers;
 
-  const byName = new Map<string, number>();
+  // Behavior IDs are not stable across builds. Do not guess when a display
+  // name is missing, or when the target lists the same name for two actions.
+  const byName = new Map<string, number | null>();
   for (const [id, d] of Object.entries(details)) {
-    if (d?.displayName && !byName.has(d.displayName)) byName.set(d.displayName, Number(id));
+    const name = d?.displayName || names[Number(id)];
+    if (name) byName.set(name, byName.has(name) ? null : Number(id));
   }
-  for (const [id, n] of Object.entries(names)) if (n && !byName.has(n)) byName.set(n, Number(id));
 
   // Layer-id parameters (&mo, &lt, &to ...) follow layer order, not raw ids.
   const layerIdMap = new Map<number, number>();
+  const seen = new Set<number>();
   fileLayers.forEach((l, i) => {
+    if (!l || !isParam(l.id) || seen.has(l.id) || l.index !== i || !Array.isArray(l.bindings)) {
+      throw new Error(`レイヤー ${i} の番号またはキー割り当てが不正です。`);
+    }
+    seen.add(l.id);
     const cur = data.layers[i];
-    if (cur && Number.isInteger(l?.id)) layerIdMap.set(l.id, cur.id);
+    if (cur) layerIdMap.set(l.id, cur.id);
   });
   const isLayerParam = (detail: GetBehaviorDetailsResponse, key: "param1" | "param2", param1: number) =>
     deps.parameters(detail, key, param1).some((d) => d.layerId !== undefined);
@@ -125,24 +133,17 @@ export function planKeymapImport(input: unknown, data: Keymap, details: Details,
   data.layers.forEach((cur, i) => {
     const src = fileLayers[i];
     if (!src) return;
-    if (!Array.isArray(src.bindings)) throw new Error(`レイヤー ${i} のキー割り当てが不正です。`);
     if (src.bindings.length !== cur.bindings.length) result.keyMismatch++;
     const name = typeof src.name === "string" ? src.name.trim().slice(0, maxName) : "";
     if (name && name !== cur.name) result.nameDrafts[cur.id] = name;
 
     cur.bindings.forEach((old, pos) => {
       const b = src.bindings[pos];
-      if (!b || typeof b !== "object") return;
-      let id: number | undefined;
-      if (typeof b.behavior === "string" && b.behavior) {
-        id = byName.get(b.behavior);
-        if (id === undefined) { result.unknown.add(b.behavior); return; }
-      } else if (Number.isInteger(b.behaviorId) && details[b.behaviorId]) {
-        id = b.behaviorId;
-      } else {
-        result.invalid++;
-        return;
-      }
+      if (pos >= src.bindings.length) return;
+      if (typeof b?.behavior !== "string" || !b.behavior) { result.invalid++; return; }
+      const id = byName.get(b.behavior);
+      if (id == null) { result.unknown.add(b.behavior); return; }
+      if (b.behavior === "Gesture Scroll" && pos < landsfallPhysicalKeyCount) { result.invalid++; return; }
       const detail = details[id];
       let { param1, param2 } = b;
       if (!detail || !isParam(param1) || !isParam(param2)) { result.invalid++; return; }
@@ -176,7 +177,7 @@ export function keymapImportNotes(r: KeymapImportPlan): string {
   const parts = [];
   if (r.extraLayers) parts.push(`接続先にない ${r.extraLayers} レイヤーは対象外です。`);
   if (r.keyMismatch) parts.push(`${r.keyMismatch} レイヤーでキー数が異なります。`);
-  if (r.unknown.size) parts.push(`未対応の動作 ${r.unknown.size} 種類は対象外です。`);
+  if (r.unknown.size) parts.push(`未対応または特定できない動作 ${r.unknown.size} 種類は対象外です。`);
   if (r.invalid) parts.push(`無効な割り当て ${r.invalid} 件は対象外です。`);
   return parts.join(" ");
 }
@@ -186,6 +187,6 @@ export function keymapImportSummary(r: KeymapImportPlan): string {
   const summary = changes
     ? `${changes}を読み込みました。反映後に内容を確認し、「保存」または「破棄」を選んでください。`
     : "読み込める範囲に変更はありません。";
-  const unknown = r.unknown.size ? `未対応の動作: ${[...r.unknown].join(", ")}。` : "";
+  const unknown = r.unknown.size ? `未対応または特定できない動作: ${[...r.unknown].slice(0, 5).map(name => name.slice(0, 40)).join(", ")}。` : "";
   return [summary, keymapImportNotes(r), unknown].filter(Boolean).join(" ");
 }

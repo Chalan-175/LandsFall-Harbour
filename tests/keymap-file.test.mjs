@@ -44,3 +44,31 @@ test("never claim identical layouts or keymaps when changes cannot be imported",
   assert.match(keymapImportSummary(result), /Unsupported/);
   assert.equal(result.invalid, 1);
 });
+
+test("reject ambiguous layer references and reordered indices before planning edits", () => {
+  const f = file(layer(0, 2), layer(1, 2));
+  f.layers[1].id = 0;
+  assert.throws(() => plan(f, layer(1, 2)), /レイヤー/);
+  f.layers[1].id = 1;
+  f.layers.reverse();
+  assert.throws(() => plan(f, layer(1, 2)), /レイヤー/);
+});
+
+test("unstable IDs and ambiguous display names must not substitute another behavior", () => {
+  const f = file(layer(0, 2));
+  f.layers[0].bindings[0].behavior = null;
+  const result = planKeymapImport(f, { layers: [layer(0, 2)] },
+    { ...details, 3: { displayName: "Key Press" } }, {}, deps);
+  assert.deepEqual(result.drafts, []);
+  assert.equal(result.invalid, 1);
+  assert.ok(result.unknown.has("Key Press"));
+});
+
+test("a gesture-only action cannot be assigned to a physical key", () => {
+  const f = file(layer(0, 51));
+  for (const pos of [0, 50]) f.layers[0].bindings[pos].behavior = "Gesture Scroll";
+  const result = planKeymapImport(f, { layers: [layer(0, 51)] },
+    { ...details, 3: { displayName: "Gesture Scroll" } }, {}, deps);
+  assert.deepEqual(result.drafts.map(d => d.keyPosition), [50]);
+  assert.equal(result.invalid, 1);
+});
