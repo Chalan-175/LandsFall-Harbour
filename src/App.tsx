@@ -22,9 +22,6 @@ import { ErrorConditions } from "@zmkfirmware/zmk-studio-ts-client/meta";
 import { LockState } from "@zmkfirmware/zmk-studio-ts-client/core";
 import { connectSerial } from "./serialTransport";
 import BindingParameters from "./BindingParameters";
-import WirelessConnect from "./WirelessConnect";
-import { connectWireless, wirelessEnabled, WIRELESS_NO_REPLY } from "./wirelessTransport";
-import { activeWirelessProfile } from "./wirelessProfile";
 import { bindingLabel, parameters, accepts, defaultParameter } from "./keymapPresentation";
 import ScrollRegion from "./ScrollRegion";
 import PointerPlayground from "./PointerPlayground";
@@ -41,7 +38,6 @@ import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
 
 type Session = {
-  wirelessProfile?: number;
   close: () => Promise<void>;
   rpc: RpcConnection;
   call: StudioRpcCall;
@@ -624,15 +620,13 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     if (studioUnlocked && session && keymap.status !== "ready") void loadKeymap(session, true);
   }, [studioUnlocked]);
 
-  const choosingDevice = useRef(false);
-  const connect = async (open = connectSerial) => {
-    if (choosingDevice.current || isLoading || isClosing || closeFailed || connection.current) return;
-    choosingDevice.current = true;
+  const connect = async () => {
+    if (isLoading || isClosing || closeFailed || connection.current) return;
     setError(null);
     setIsLoading(true);
     try {
       if (closingPromise.current) await closingPromise.current;
-      const transport = await open();
+      const transport = await connectSerial();
       const controller = new AbortController();
       const rpc = create_rpc_connection(transport, { signal: controller.signal });
       const queued = createStudioRpcCall(rpc, (description) => {
@@ -656,19 +650,10 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       };
       connection.current = session;
       setStudioUnlocked(null);
-      const response = await session.call({ core: { getDeviceInfo: true } }, 5000, "デバイス情報取得")
-        .catch((cause) => {
-          // A wireless link stays silent unless it is the keyboard's active output.
-          throw cause instanceof StudioRpcTimeoutError && open === connectWireless ? new Error(WIRELESS_NO_REPLY) : cause;
-        });
+      const response = await session.call({ core: { getDeviceInfo: true } }, 5000, "デバイス情報取得");
       if (connection.current !== session) return;
       const name = response.core?.getDeviceInfo?.name;
       if (!name) throw new Error("ZMK Studio のデバイス情報を取得できませんでした。");
-      if (open === connectWireless) {
-        if (name !== "LandsFall") throw new Error("LandsFall 以外の機器は設定できません。");
-        session.wirelessProfile = await activeWirelessProfile(session.call);
-        if (connection.current !== session) return;
-      }
       setDeviceName(name);
       void session.call({ core: { getLockState: true } }, 5000, "Studio ロック状態取得")
         .then((lock) => {
@@ -711,7 +696,6 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       if (cause instanceof DOMException && cause.name === "NotFoundError") return;
       setError(cause instanceof Error ? cause.message : "接続できませんでした。");
     } finally {
-      choosingDevice.current = false;
       setIsLoading(false);
     }
   };
@@ -1083,8 +1067,6 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         <button className="primary-button connect-button" type="button" disabled={!serialAvailable || isLoading || isClosing || closeFailed}
           onClick={() => void connect()}>{isClosing ? "接続を終了中…" : isLoading ? "接続中…" : "USB で接続"}</button>
       </main>}
-      {!deviceName && wirelessEnabled && <WirelessConnect disabled={isLoading || isClosing || closeFailed} busy={isLoading}
-        onConnect={() => void connect(connectWireless)} />}
       {deviceName && studioUnlocked === false && <StudioUnlockGuide />}
       {deviceName && studioUnlocked === null && <main className="connection-gate" role="status">Studio のロック状態を確認しています。</main>}
       <div className={`app-body ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${menuOpen ? "mobile-menu-open" : ""}`} hidden={!deviceName || studioUnlocked !== true} inert={!deviceName || studioUnlocked !== true}>
@@ -1265,7 +1247,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
         <div className="tab-content" hidden={route !== "#/keyboard/default-layer"}>
           <div className="panel default-layer-panel">
             <ScrollRegion>
-              <HostBaseLayerPanel wirelessProfile={connection.current?.wirelessProfile} callRpc={deviceName ? connection.current?.call ?? null : null}
+              <HostBaseLayerPanel callRpc={deviceName ? connection.current?.call ?? null : null}
                 studioUnlocked={studioUnlocked} layers={keymap.status === "ready" ? keymap.data.layers : null} />
             </ScrollRegion>
           </div>
@@ -1335,7 +1317,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
           </section> : <WorkspaceTabs label="トラックパッド設定の種類" route={route} navigate={navigate}
             tabs={[{ route: "#/trackpad/feel", label: "操作感" }, { route: "#/trackpad/activation", label: "有効レイヤー" }, { route: "#/trackpad/gestures", label: "ジェスチャー", unsaved: gestureSettingsDirty || layersWithUnsavedGestures.size > 0 }, { route: "#/trackpad/playground", label: "試遊" }]} />}
           <div className="tab-content" hidden={trackpadBlocked || route !== "#/trackpad/feel"}>
-            <TrackpadSettingsPanel wirelessProfile={connection.current?.wirelessProfile} callRpc={deviceName ? connection.current?.call ?? null : null}
+            <TrackpadSettingsPanel callRpc={deviceName ? connection.current?.call ?? null : null}
               studioUnlocked={studioUnlocked} active={!trackpadBlocked && route === "#/trackpad/feel"} />
           </div>
           <div className="tab-content" hidden={trackpadBlocked || route !== "#/trackpad/activation"}>

@@ -2,38 +2,72 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "vite";
-import { activeWirelessProfile } from "../src/wirelessProfile.ts";
+import { readWirelessPreview } from "../src/wirelessProfile.ts";
+import protobuf from "protobufjs/minimal.js";
 
-function discovery(reply) {
-  const reads = [];
-  const call = async ({ custom }) => {
-    if (custom.listCustomSubsystems) {
-      return { custom: { listCustomSubsystems: { subsystems: [{identifier: "landsfall__host_profiles", index: 7}] } } };
-    }
-    assert.equal(custom.call.subsystemIndex, 7);
-    const data = custom.call.payload;
-    const wrap = bytes => ({ custom: { call: { payload: Uint8Array.from(bytes) } } });
-    if (data[0] === 10) return wrap([10,6,8,1,16,4,24,0]);
-    const id = data[3];
-    assert.deepEqual([...data], [18,0,56,id]);
-    assert.ok(id > 0 && id <= 4);
-    reads.push(id);
-    return wrap(reply(id));
-  };
-  return {call, reads};
+// Build real protobuf fixtures. Reject every RPC except device info, subsystem
+// list, capabilities, BT-only settings reads. No device writes, even on error.
+function data(fields) {
+  const w = protobuf.Writer.create();
+  for (const [key,value] of Object.entries(fields)) {
+    const tag = Number(key)*8;
+    if (value === "rev") w.uint32(tag+1).fixed32(1).fixed32(0);
+    else if (typeof value === "number") w.uint32(tag).uint32(value);
+    else w.uint32(tag+2).bytes(data(value));
+  }
+  return w.finish();
 }
-const denied = [26,2,8,10];
-const state = (id, active) => [18,13,8,id,25,1,0,0,0,0,0,0,0,32,active];
-test("wireless discovery only reads BT settings, stopping at the active slot", async () => {
-  const {call, reads} = discovery(id => id === 3 ? state(3,3) : denied);
-  assert.equal(await activeWirelessProfile(call),3);
-  assert.deepEqual(reads,[1,2,3]);
+const state = (slot, active) => ({2:{1:slot,2:1,3:"rev",4:active,6:1,7:1}});
+const denied = {3:{1:10}};
+function discovery(hostReply, {name="LandsFall",runtime=3,preview=0,btCount=4}={}) {
+  const reads = [];
+  const call = async request => {
+    if (request.core) {
+      assert.deepEqual(request,{core:{getDeviceInfo:true}});
+      return {core:{getDeviceInfo:{name}}};
+    }
+    if (request.custom.listCustomSubsystems) {
+      assert.deepEqual(request,{custom:{listCustomSubsystems:{}}});
+      return {custom:{listCustomSubsystems:{subsystems:[
+        {identifier:"landsfall__host_profiles",index:7},
+        {identifier:"landsfall__trackpad",index:8},
+      ]}}};
+    }
+    const {subsystemIndex:index,payload} = request.custom.call;
+    const wrap = fields => ({custom:{call:{payload:data(fields)}}});
+    assert.ok(index===7 || index===8);
+    if (payload[0]===10) {
+      assert.deepEqual([...payload],[10,0]);
+      const range={1:10,2:300};
+      return index===7 ? wrap({1:{1:1,2:4,3:0}}) : wrap({2:{
+        1:4,2:1,4:2,5:range,6:range,7:range,8:range,9:range,
+        10:range,11:range,12:range,20:range,21:btCount,
+      }});
+    }
+    const id=payload.at(-1);
+    assert.deepEqual([...payload],index===7?[18,0,56,id]:[18,2,10,0,56,id]);
+    assert.ok(id>0 && id<=4);
+    reads.push([index,id]);
+    if (index===7) return wrap(hostReply(id));
+    const values={1:2,2:120,3:130};
+    return wrap({3:{1:values,2:values,4:"rev",12:{},13:{},14:1,15:id,16:runtime,17:values,18:preview}});
+  };
+  return {call,reads};
+}
+test("read only the active BT slot; no USB, save or auto-apply commands",async()=>{
+  const {call,reads}=discovery(id=>id===3?state(3,3):denied);
+  assert.deepEqual(await readWirelessPreview(call),{slot:3,baseLayer:1,cursor:120,scroll:130});
+  assert.deepEqual(reads,[[7,1],[7,2],[7,3],[8,3]]);
 });
-test("no USB fallback on mismatched, unsupported or unavailable slots", async () => {
-  for (const reply of [() => state(1,0), () => state(2,2), () => denied, () => [26,2,8,3]]) {
-    const {call, reads} = discovery(reply);
-    await assert.rejects(activeWirelessProfile(call));
-    assert.equal(reads.includes(0), false);
+test("fail closed on stale, wrong-device, wrong count, absent or unavailable slots",async()=>{
+  for(const reply of [()=>state(1,0),()=>state(2,2),()=>denied,()=>({3:{1:3}})]){
+    const {call,reads}=discovery(reply);
+    await assert.rejects(readWirelessPreview(call));
+    assert.ok(reads.every(([index,id])=>index===7&&id>0));
+  }
+  for (const options of [{name:"Other"},{runtime:2},{runtime:0},{preview:1},{btCount:5}]) {
+    const {call}=discovery(id=>id===3?state(3,3):denied,options);
+    await assert.rejects(readWirelessPreview(call));
   }
 });
 
