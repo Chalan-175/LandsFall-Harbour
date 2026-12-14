@@ -11,7 +11,7 @@ import type { TrackpadCapabilities, TrackpadSettings, TrackpadSnapshot } from ".
 import { StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
 
-type Props = { callRpc: StudioRpcCall | null; studioUnlocked: boolean | null; active?: boolean };
+type Props = { wirelessProfile?: number; callRpc: StudioRpcCall | null; studioUnlocked: boolean | null; active?: boolean };
 type ViewState = "disconnected" | "checking" | "unsupported" | "incompatible" | "ready" | "error";
 
 function codeMessage(code: number, message: string): string {
@@ -34,8 +34,9 @@ function rangeLabel(range: { min: number; max: number }): string {
   return `${range.min}〜${range.max}`;
 }
 
-export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active = true }: Props) {
-  const [profileId, setProfileId] = useState(0);
+export default function TrackpadSettingsPanel({ wirelessProfile, callRpc, studioUnlocked, active = true }: Props) {
+  const [usbSelection, setProfileId] = useState(0);
+  const profileId = wirelessProfile ?? usbSelection;
   const [viewState, setViewState] = useState<ViewState>("disconnected");
   const [statusMessage, setStatusMessage] = useState("接続後に対応状況を確認します。");
   const [capabilities, setCapabilities] = useState<TrackpadCapabilities | null>(null);
@@ -60,7 +61,7 @@ export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active 
     if (!payload) throw new Error("トラックパッド設定 RPC の応答がありません。");
     const reply = decodeTrackpadReply(payload);
     const state = reply.kind === "snapshot" ? reply.snapshot : reply.kind === "error" ? reply.snapshot : null;
-    if (state && state.profileId !== profileId) throw new Error("要求と異なる設定プロファイルが返りました。");
+    if (state && (state.profileId !== profileId || (wirelessProfile !== undefined && (state.runtimeProfileId !== profileId || state.preview)))) throw new Error("要求と異なる設定プロファイルが返りました。");
     return reply;
   };
 
@@ -105,6 +106,7 @@ export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active 
           setStatusMessage(`対応版が一致しません (API ${caps.apiVersion} / schema ${caps.schemaVersion})。`);
           return;
         }
+        if (wirelessProfile && wirelessProfile > caps.bleProfileCount) throw new Error("利用できない BT スロットです。");
         setCapabilities(caps);
         setViewState("ready");
         setStatusMessage("接続先別のトラックパッド設定に対応しています。");
@@ -192,7 +194,7 @@ export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active 
         setDraft(previous => operation === "applyTemporary" && previous !== draft ? previous : reply.snapshot.applied);
       }
       setNeedsRefresh(false);
-      setOperationMessage(operation === "applyTemporary" ? `${trackpadProfileLabel(profileId)}用の設定を一時適用しました。USB接続中に操作感を確認できます。`
+      setOperationMessage(operation === "applyTemporary" ? `${trackpadProfileLabel(profileId)}用の設定を一時適用しました。`
         : operation === "save" ? `${trackpadProfileLabel(profileId)}用の設定をキーボードに保存しました。`
           : operation === "restoreSaved" ? "保存済みの設定に戻しました。" : operation === "stopPreview" ? "試用を終了し、USB用の設定に戻しました。" : "状態を再読み込みしました。");
       return true;
@@ -249,7 +251,7 @@ export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active 
   return (
     <section className="panel trackpad-settings-panel" aria-label="操作感">
       <ScrollRegion>
-      <p className="keymap-help">編集すると選択した接続先用の操作感が自動で反映され、USB接続中に試せます。BT番号はキーボードの接続スロットです。有効レイヤー・使用する左右は共通設定です。</p>
+      <p className="keymap-help">編集すると選択した接続先用の操作感が自動で反映されます。{wirelessProfile ? "無線では使用中の BT スロットだけを設定できます。" : "USB接続中に試せます。BT番号はキーボードの接続スロットです。"}有効レイヤー・使用する左右は共通設定です。</p>
       <p className={`settings-status ${viewState === "error" || viewState === "unsupported" || viewState === "incompatible" ? "settings-status-error" : ""}`} role="status">
         {statusMessage}
       </p>
@@ -258,20 +260,20 @@ export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active 
       {snapshot && (
         <>
           <div className="profile-controls">
-            <label>編集・保存する接続先
+            {wirelessProfile ? <span>編集・保存する接続先: {trackpadProfileLabel(profileId)}</span> : <label>編集・保存する接続先
               <select aria-label="編集・保存する接続先" value={profileId}
                 disabled={foregroundBusy || localDirty || snapshot.temporary || viewState !== "ready"}
                 onChange={(event) => setProfileId(Number(event.target.value))}>
                 {Array.from({ length: (capabilities?.bleProfileCount ?? 0) + 1 }, (_, id) =>
                   <option key={id} value={id}>{trackpadProfileLabel(id)}</option>)}
               </select>
-            </label>
+            </label>}
             <button type="button" className="secondary-button" disabled={!formWritable}
               onClick={() => { setDraft({ ...snapshot.runtimeSettings }); setOperationMessage("実際に適用中の値をフォームにコピーしました。"); }}>
               使用中の値をコピー
             </button>
           </div>
-          <p className="keymap-help">BT1はファームウェアのスロット0、BT2はスロット1に対応します。未接続のスロットにも保存でき、スロットの再ペアリング後も設定を保持します。</p>
+          {!wirelessProfile && <p className="keymap-help">BT1はファームウェアのスロット0、BT2はスロット1に対応します。未接続のスロットにも保存でき、スロットの再ペアリング後も設定を保持します。</p>}
           <div className="settings-device-state" aria-label="デバイス設定状態">
             <span><strong>左:</strong> {sideStateLabel(needsRefresh ? null : snapshot.left)}</span>
             <span><strong>右:</strong> {sideStateLabel(needsRefresh ? null : snapshot.right)}</span>
@@ -381,9 +383,9 @@ export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active 
               onClick={() => void runOperation("save")}>保存</button>
             <button className="secondary-button" type="button" disabled={!canRestore}
               onClick={() => void discard()}>破棄</button>
-            {snapshot.runtimeProfileId !== profileId && <button className="secondary-button" type="button"
+            {!wirelessProfile && snapshot.runtimeProfileId !== profileId && <button className="secondary-button" type="button"
               disabled={!deviceWritable || localDirty} onClick={() => void runOperation("applyTemporary")}>選択先をUSBで試用</button>}
-            {snapshot.preview && <button className="secondary-button" type="button" disabled={!deviceWritable || localDirty}
+            {!wirelessProfile && snapshot.preview && <button className="secondary-button" type="button" disabled={!deviceWritable || localDirty}
               onClick={() => void runOperation("stopPreview")}>USB設定に戻して試用終了</button>}
             <button className="secondary-button" type="button" disabled={!callRpc || !!busy}
               onClick={() => void runOperation("getSettings")}>状態を再読み込み</button>

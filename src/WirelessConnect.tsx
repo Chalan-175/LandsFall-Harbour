@@ -10,7 +10,7 @@ export default function WirelessConnect({ disabled, busy, onConnect }: { disable
         {busy ? "接続中…" : "無線で接続"}
       </button>
       <div className="notice wireless-connect-note" role="note">
-        <strong>無線で接続するときの注意</strong>
+        <strong>開発用: 無線接続後は USB 接続にも再起動が必要になる場合があります。</strong>
         <ol>
           <li>USB ケーブルを抜き、キーボードをこのコンピューターのスロットにします（キー入力が無線で届く状態）。USB が挿さっている間や、別のスロットを選んでいる間は応答しません。</li>
           <li>キーボードの Studio ロック解除キー（<code>&amp;studio_unlock</code>）を押します。接続中のキーボードは、解除している間だけ一覧に出ます（10 分操作がないと自動でロックされ、一覧から消えます）。</li>

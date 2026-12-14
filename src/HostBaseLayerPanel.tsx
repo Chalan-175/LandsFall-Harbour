@@ -7,7 +7,7 @@ import type { HostBaseLayerCapabilities, HostBaseLayerOperation, HostBaseLayerSn
 import { trackpadProfileLabel } from "./trackpadSettingsProtocol";
 import type { StudioRpcCall } from "./studioRpc";
 
-type Props = { callRpc: StudioRpcCall | null; studioUnlocked: boolean | null; layers: { id: number; name: string }[] | null };
+type Props = { wirelessProfile?: number; callRpc: StudioRpcCall | null; studioUnlocked: boolean | null; layers: { id: number; name: string }[] | null };
 const errors: Record<number, string> = {
   1: "Studioのロックを解除してから保存してください。",
   2: "設定または接続先が更新されました。状態を再読み込みしてください。",
@@ -16,8 +16,9 @@ const errors: Record<number, string> = {
   8: "キーボードに保存できませんでした。保存値は変更されていません。",
   10: "この接続からは対象スロットを操作できません。USBで接続してください。",
 };
-export default function HostBaseLayerPanel({ callRpc, studioUnlocked, layers }: Props) {
-  const [profileId, setProfileId] = useState(0), [draft, setDraft] = useState(0);
+export default function HostBaseLayerPanel({ wirelessProfile, callRpc, studioUnlocked, layers }: Props) {
+  const [usbSelection, setProfileId] = useState(0), [draft, setDraft] = useState(0);
+  const profileId = wirelessProfile ?? usbSelection;
   const [caps, setCaps] = useState<HostBaseLayerCapabilities | null>(null);
   const [state, setState] = useState<HostBaseLayerSnapshot | null>(null);
   const [index, setIndex] = useState<number | null>(null);
@@ -33,7 +34,7 @@ export default function HostBaseLayerPanel({ callRpc, studioUnlocked, layers }: 
     if (!payload) throw new Error("ベースレイヤー設定の応答がありません。");
     const reply = decodeHostBaseLayerReply(payload);
     const snapshot = reply.kind === "snapshot" ? reply.snapshot : reply.kind === "error" ? reply.snapshot : null;
-    if (snapshot && snapshot.profileId !== profileId) throw new Error("要求と異なる接続先の設定が返りました。");
+    if (snapshot && (snapshot.profileId !== profileId || (wirelessProfile !== undefined && snapshot.runtimeProfileId !== profileId))) throw new Error("要求と異なる接続先の設定が返りました。");
     return reply;
   };
   useEffect(() => { setProfileId(0); }, [callRpc]);
@@ -51,6 +52,7 @@ export default function HostBaseLayerPanel({ callRpc, studioUnlocked, layers }: 
         const capabilities = await request(callRpc, subsystem.index, "getCapabilities");
         if (current !== generation.current) return;
         if (capabilities.kind !== "capabilities") throw new Error("能力情報を取得できませんでした。");
+        if (wirelessProfile && wirelessProfile > capabilities.capabilities.bleProfileCount) throw new Error("利用できない BT スロットです。");
         setCaps(capabilities.capabilities); setIndex(subsystem.index);
         const reply = await request(callRpc, subsystem.index, "getSettings");
         if (current !== generation.current) return;
@@ -108,10 +110,10 @@ export default function HostBaseLayerPanel({ callRpc, studioUnlocked, layers }: 
     <p role="status" className="settings-status">{status}</p>
     {caps && state && <>
       <div className="profile-controls">
-        <label>設定する接続先<select aria-label="ベースレイヤーの設定先" value={profileId} disabled={busy || dirty}
+        {wirelessProfile ? <span>設定する接続先: {trackpadProfileLabel(profileId)}</span> : <label>設定する接続先<select aria-label="ベースレイヤーの設定先" value={profileId} disabled={busy || dirty}
           onChange={event => setProfileId(Number(event.target.value))}>
           {Array.from({ length: caps.bleProfileCount + 1 }, (_, id) => <option key={id} value={id}>{trackpadProfileLabel(id)}</option>)}
-        </select></label>
+        </select></label>}
         <label>ベースレイヤー<select aria-label="接続先のベースレイヤー" value={draft} disabled={!writable}
           onChange={event => setDraft(Number(event.target.value))}>
           {!caps.baseLayerIds.includes(draft) && <option value={draft}>{layerLabel(draft)}（現在利用不可）</option>}
