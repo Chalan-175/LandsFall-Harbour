@@ -225,7 +225,7 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
       <fieldset className="activation-layers" disabled={!formWritable}>
         <legend>有効レイヤー{caps.supportsTypingGuard && "と打鍵ガード"}</legend>
         {caps.supportsTypingGuard && <div className="activation-help">
-          <p>文字入力と併用するレイヤーでは「打鍵ガード」をオンにできます。最後の打鍵から一定時間は省電力状態になり、その後、すべての指を離すと操作を再開できます。</p>
+          <p>文字入力と併用するレイヤーでは「打鍵ガード」をオンにできます。対象キーを押すとトラックパッドは省電力状態になり、操作を停止します。待ち時間が過ぎ、すべての指が離れると操作を再開できます。</p>
           <p>レイヤー0はベースが1でも有効です。複数の対象レイヤーが有効なときは、最上位の設定が優先されます。ガード時間は「操作感」で接続先ごとに変更できます。</p>
         </div>}
         {layers?.map((layer) => {

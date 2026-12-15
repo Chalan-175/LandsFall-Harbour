@@ -98,7 +98,7 @@ export default function TouchAssistPanel({ draft, capabilities, disabled, change
       </>}
       {caps.typingGuardDefaultMs
         ? slider("typingGuardMs", caps.typingGuardMs, caps.typingGuardDefaultMs, "打鍵ガードの時間", "ms", 1, 50,
-            "「有効レイヤー」で打鍵ガードをオンにしたレイヤーに適用します。最後の打鍵からこの時間が過ぎ、すべての指が離れると操作できます。")
+            "「有効レイヤー」で打鍵ガードをオンにしたレイヤーに適用します。ガードの待ち時間が過ぎ、すべての指が離れると操作できます。")
         : slider("typingGuardMs", caps.typingGuardMs, 0, "打鍵ガード", "ms", 1, 50,
             "打鍵後、この時間内に触れた指の操作を一時的に無視します。キー入力は止めません。", "オフ")}
       {caps.supportsCursorInertia && check("cursorInertiaDisabled", "1本指で動かして離したとき、カーソルを慣性で進める")}

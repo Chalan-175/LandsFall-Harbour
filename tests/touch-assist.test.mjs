@@ -209,7 +209,8 @@ test("profile guard duration uses the declared default, not an off switch, and c
   const slider = () => controls(view(), "input")[0];
   assert.equal(slider()["aria-valuetext"], "300 ms（既定）");
   assert.equal(slider().min, 50);
-  assert.doesNotMatch(renderToStaticMarkup(view()), /オフ|外側端/);
+  assert.match(renderToStaticMarkup(view()), /ガードの待ち時間/);
+  assert.doesNotMatch(renderToStaticMarkup(view()), /オフ|外側端|最後の打鍵から|最後のキーを離してから/);
   for (const valueAsNumber of [50, 350, 1000]) {
     slider().onChange({ target: { valueAsNumber } });
     assert.deepEqual(apply(current), { 20: valueAsNumber });
