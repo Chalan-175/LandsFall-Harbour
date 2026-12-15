@@ -13,10 +13,11 @@ const caps = (guard = true) => {
   else message.uint32(34).bytes([0, 1]);
   return decodeActivationReply(nested(Writer.create(), 1, message).finish()).capabilities;
 };
-function snapshot(mask, appliedMask = mask, phase = 0) {
+function snapshot(mask, appliedMask = mask, phase = 0, shared = false) {
   const policy = m => {
     const p = Writer.create().uint32(8).uint32(2).uint32(18).bytes([6, 0, 31, 1]).uint32(24).uint32(1);
     if (m !== undefined) p.uint32(32).uint32(m);
+    if (shared) p.uint32(40).uint32(650).uint32(48).bool(false);
     return p;
   };
   const message = nested(nested(Writer.create(), 1, policy(mask)), 2, policy(appliedMask))
@@ -37,6 +38,8 @@ function apply(policy) {
     const tag = values.uint32(), value = values.uint32();
     if (tag === 16) result.layerIds.push(value);
     else if (tag === 32) result.mask = value;
+    else if (tag === 40) result.delay = value;
+    else if (tag === 48) result.thumbs = value;
   }
   assert.equal(body.uint32(), 17);
   assert.equal(body.fixed64().toString(), "9007199254740993");
@@ -108,4 +111,16 @@ test("LP2 and all-up stages are diagnostic snapshots, not changes to the activat
     assert.equal(next.typingGuardPhase, phase);
     assert.equal(equalActivationPolicies(next.applied, expected.applied), true);
   }
+});
+
+test("shared delay and explicit false survive layer edits and wire encoding", () => {
+  const policy = snapshot(1, 1, 0, true).applied;
+  assert.equal(policy.guardDelayMs, 650);
+  assert.equal(policy.excludeThumbs, false);
+  assert.equal(apply(setActivationLayer(policy, 31, false)).delay, 650);
+  assert.equal(apply(policy).thumbs, 0);
+  const changed = { ...policy, excludeThumbs: true };
+  assert.equal(apply(changed).thumbs, 1);
+  assert.ok(!equalActivationPolicies(policy, changed));
+  for (const guardDelayMs of [49, 1001]) assert.throws(() => apply({ ...policy, guardDelayMs }));
 });

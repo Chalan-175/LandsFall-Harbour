@@ -226,7 +226,7 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
         <legend>有効レイヤー{caps.supportsTypingGuard && "と打鍵ガード"}</legend>
         {caps.supportsTypingGuard && <div className="activation-help">
           <p>文字入力と併用するレイヤーでは「打鍵ガード」をオンにできます。対象キーを押すとトラックパッドは省電力状態になり、操作を停止します。待ち時間が過ぎ、すべての指が離れると操作を再開できます。</p>
-          <p>レイヤー0はベースが1でも有効です。複数の対象レイヤーが有効なときは、最上位の設定が優先されます。ガード時間は「操作感」で接続先ごとに変更できます。</p>
+          <p>レイヤー0はベースが1でも有効です。複数の対象レイヤーが有効なときは、最上位の設定が優先されます。{draft.guardDelayMs === undefined && "ガード時間は「操作感」で接続先ごとに変更できます。"}</p>
         </div>}
         {layers?.map((layer) => {
           const protectedLayer = caps.protectedLayerIds.includes(layer.id);
@@ -249,6 +249,20 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
           </div>;
         })}
       </fieldset>
+      {draft.guardDelayMs !== undefined && <fieldset disabled={!formWritable}>
+        <legend>打鍵ガードの共通設定</legend>
+        <p className="keymap-help">左右・全接続先・ガードが有効な全レイヤーに適用します。片側で最後の対象キーを離すと、その側の待ち時間が始まります。</p>
+        <label>解除までの待ち時間　{(draft.guardDelayMs / 1000).toFixed(2)} 秒
+          <input type="range" min={50} max={1000} step={50} value={draft.guardDelayMs}
+            aria-label="解除までの待ち時間" aria-valuetext={draft.guardDelayMs / 1000 + "秒"}
+            onChange={event => setDraft({ ...draft, guardDelayMs: event.target.valueAsNumber })} />
+        </label>
+        <label className="settings-check">
+          <input type="checkbox" checked={draft.excludeThumbs}
+            onChange={event => setDraft({ ...draft, excludeThumbs: event.target.checked })} />
+          左右の親指キー（最下段の内側3キーずつ）を打鍵ガードから除外する
+        </label>
+      </fieldset>}
       {layers === null && <p className="notice">キーマップのレイヤー一覧を取得すると編集できます。</p>}
       {missingLayers && <p className="notice">レイヤー一覧と能力情報が一致しません。キーマップと使用設定を再読み込みしてください。</p>}
       {draft.layerIds.length === 0 && <p className="notice">全解除するとトラックパッドを常時無効にします。</p>}

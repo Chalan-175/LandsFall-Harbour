@@ -29,6 +29,7 @@ export type TouchAssistCapabilities = {
   precisionSpeedPercent: NumericRange | null;
   typingGuardMs: NumericRange | null;
   typingGuardDefaultMs: number;
+  sharedGuardOptions?: boolean;
   cornerActionCount: number;
   cornerSizeTenthMm: number;
 };
@@ -83,7 +84,7 @@ export function decodeTouchAssistCapabilities(num: (field: number) => number,
     cursorInertiaStrengthPercent: supportsCursorInertia ? range(25) : null, cursorInertiaStrengthDefault: num(26),
     cursorInertiaDecayPercent: supportsCursorInertia ? range(27) : null, cursorInertiaDecayDefault: num(28),
     precisionSpeedPercent: range(29),
-    typingGuardMs, typingGuardDefaultMs,
+    typingGuardMs, typingGuardDefaultMs, ...(num(38) ? { sharedGuardOptions: true } : {}),
     cornerActionCount: num(35), cornerSizeTenthMm: num(36),
   };
   return Object.keys(defaultTouchAssistSettings(caps)).length > 0 ? caps : undefined;
