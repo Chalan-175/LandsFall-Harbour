@@ -11,13 +11,14 @@ import {
   gestureRegionOnPad, gestureRegions, padWidthMm, padHeightMm, regionBounds, regionIndices, resizeRegion,
 } from "./gestureRegionGeometry";
 import { enabledGesturePads, gestureGroups, gesturePair, gesturePairName, gestureRegionIndex,
-  directionalTipTapBindingCount, gestureRegionPositions, tipTapPositions } from "./trackpadGestures";
+  cornerTapForSwipe, directionalTipTapBindingCount, gestureRegionPositions, tipTapPositions } from "./trackpadGestures";
 
 const threeFingerPositions = gestureGroups[0].gestures.map(gesture => gesture.position);
 const threeFingerDragName = "3本指ドラッグ";
 
 type Key = PhysicalLayouts["layouts"][number]["keys"][number];
 type DiagramProps = {
+  cutout?: boolean;
   layouts: PhysicalLayouts | null; sideMask: number | null; values?: number[]; disabled: boolean; showExtended: boolean;
   showRotation: boolean; tipTapBindingCount: number; mirrored: boolean; threeFingerDrag: boolean; selected: number | null; onSelect: (position: number) => void;
   onChange: (values: number[]) => void; unsaved: ReadonlySet<number>; selectionDisabled: boolean;
@@ -29,14 +30,15 @@ function GestureIcon({ position, children, selected, onSelect, disabled, unsaved
     disabled: boolean; unsaved: ReadonlySet<number>; mirrored: boolean; style?: CSSProperties; side?: string; drag?: boolean }) {
   const pair = drag ? threeFingerPositions : gesturePair(position);
   const label = drag ? threeFingerDragName : gesturePairName(position, mirrored);
-  const changed = pair.some(item => unsaved.has(item));
+  const tap = cornerTapForSwipe(position);
+  const changed = pair.some(item => unsaved.has(item)) || (tap !== undefined && unsaved.has(tap));
   return <button type="button" className={`gesture-region-icon${changed ? " unsaved" : ""}`}
     style={style} aria-pressed={selected !== null && pair.includes(selected)} disabled={disabled}
     aria-label={`${side ? `${side}パッド・` : ""}${label}${changed ? "（未保存）" : ""}`}
     title={label} onClick={() => onSelect(position)}><span aria-hidden="true">{children}</span></button>;
 }
 
-function PhysicalPad({ keys, side, values, selected, disabled, onChange, onSelect, showExtended, showRotation,
+function PhysicalPad({ cutout, keys, side, values, selected, disabled, onChange, onSelect, showExtended, showRotation,
   mirrored, unsaved, selectionDisabled, threeFingerDrag }: Omit<DiagramProps, "layouts" | "sideMask"> & { keys: Key[]; side: "左" | "右" }) {
   const row = keys.slice(0, 6);
   const padX = Math.min(...row.map(key => key.x)), padY = Math.min(...row.map(key => key.y));
@@ -52,6 +54,7 @@ function PhysicalPad({ keys, side, values, selected, disabled, onChange, onSelec
     width: `${w / width * 100}%`, height: `${h / height * 100}%`,
   });
   const regions = gestureRegions.map((_, index) => gestureRegionOnPad(index, mirrored, side === "右"));
+  if (cutout) regions[7].cutout = true;
   const activeIndex = selected === null ? -1 : gestureRegionIndex(selected);
   const active = regions[activeIndex];
   const bounds = active && values ? regionBounds(active, values) : null;
@@ -80,7 +83,7 @@ function PhysicalPad({ keys, side, values, selected, disabled, onChange, onSelec
         {showExtended && regions.map((region, index) => {
           const position = gestureRegionPositions[index][0];
           return <GestureIcon key={position} position={position} {...marker}
-            style={{left: `${anchor(region.x)}%`, top: `${anchor(region.y)}%`}}>{region.arrow}</GestureIcon>;
+            style={{left: `${anchor(region.x)}%`, top: `${region.cutout ? 67 : anchor(region.y)}%`}}>{region.arrow}</GestureIcon>;
         })}
         <div className="gesture-pad-center">
           {gestureGroups.map(group => {
@@ -105,7 +108,7 @@ function PhysicalPad({ keys, side, values, selected, disabled, onChange, onSelec
           style={{
             "--gesture-resize-cursor": active.x === "center" ? "ns-resize" : active.y === "center" ? "ew-resize"
               : active.x === active.y ? "nwse-resize" : "nesw-resize",
-            left: `${active.x === "start" ? bounds.width : active.x === "end" ? bounds.left : 64}%`,
+            left: `${active.x === "start" ? bounds.left + bounds.width : active.x === "end" ? bounds.left : 64}%`,
             top: `${active.y === "start" ? bounds.height : active.y === "end" ? bounds.top : 64}%`,
           } as CSSProperties}
           onPointerDown={event => {
@@ -148,10 +151,11 @@ export default function GestureRegionEditor({ layouts, sideMask, ...props }: Dia
           .filter(position => gesturePair(position)[0] === position &&
             (!props.threeFingerDrag || !threeFingerPositions.includes(position) || position === threeFingerPositions[0]))
           .map(position => {
+            const tap = cornerTapForSwipe(position);
             const drag = props.threeFingerDrag && position === threeFingerPositions[0];
             const pair = drag ? threeFingerPositions : gesturePair(position);
             return <button key={position}
-              className={`gesture-cell${pair.some(item => props.unsaved.has(item)) ? " unsaved" : ""}`}
+              className={`gesture-cell${pair.some(item => props.unsaved.has(item)) || (tap !== undefined && props.unsaved.has(tap)) ? " unsaved" : ""}`}
               type="button" aria-pressed={props.selected !== null && pair.includes(props.selected)}
               disabled={props.selectionDisabled} onClick={() => props.onSelect(position)}>
               {drag ? threeFingerDragName : gesturePairName(position, props.mirrored)}
@@ -164,7 +168,7 @@ export default function GestureRegionEditor({ layouts, sideMask, ...props }: Dia
         className={`gesture-cell${pair.some(position => props.unsaved.has(position)) ? " unsaved" : ""}`}
         aria-pressed={pair.some(position => position === props.selected)}
         disabled={props.selectionDisabled} onClick={() => props.onSelect(pair[0])}>
-        {props.tipTapBindingCount === directionalTipTapBindingCount ? gesturePairName(pair[0], props.mirrored) : "TipTap"}
+        {props.tipTapBindingCount >= directionalTipTapBindingCount ? gesturePairName(pair[0], props.mirrored) : "TipTap"}
       </button>)}
   </section>;
 }

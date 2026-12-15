@@ -14,7 +14,7 @@ export const gestureRegions = [
 ] as const;
 export type GestureRegion = {
   label: string; x: "start" | "center" | "end"; y: "start" | "center" | "end";
-  arrow: string; xIndex?: number; yIndex?: number;
+  cutout?: boolean; arrow: string; xIndex?: number; yIndex?: number;
 };
 
 export function gestureRegionOnPad(index: number, mirrored: boolean, rightPad = false): GestureRegion {
@@ -37,13 +37,14 @@ export function regionBounds(region: GestureRegion, values: readonly number[]) {
   const width = x === null ? 100 : values[x] / (2 * padWidthMm) * 100;
   const height = y === null ? 100 : values[y] / (2 * padHeightMm) * 100;
   return { left: region.x === "end" ? 100 - width : 0,
-    top: region.y === "end" ? 100 - height : 0, width, height };
+    top: region.y === "end" ? (region.cutout ? 75 : 100) - height : 0, width, height };
 }
 
 export function resizeRegion(region: GestureRegion, values: readonly number[], x: number, y: number) {
   const [xIndex, yIndex] = regionIndices(region, values.length === gestureSharedRegionValueCount);
   // Round mirrored coordinates the same way at an exact half-step.
   const clamp = (mm: number) => Math.min(gestureRegionMax, Math.max(gestureRegionMin, Math.round(mm * 2 + 1e-9)));
+  if (region.cutout) y += 0.25;
   const result = [...values];
   if (xIndex !== null) result[xIndex] = clamp((region.x === "end" ? 1 - x : x) * padWidthMm);
   if (yIndex !== null) result[yIndex] = clamp((region.y === "end" ? 1 - y : y) * padHeightMm);
