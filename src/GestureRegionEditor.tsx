@@ -18,6 +18,7 @@ const threeFingerDragName = "3本指ドラッグ";
 
 type Key = PhysicalLayouts["layouts"][number]["keys"][number];
 type DiagramProps = {
+  cutout?: boolean;
   layouts: PhysicalLayouts | null; sideMask: number | null; values?: number[]; disabled: boolean; showExtended: boolean;
   showRotation: boolean; tipTapBindingCount: number; mirrored: boolean; threeFingerDrag: boolean; selected: number | null; onSelect: (position: number) => void;
   onChange: (values: number[]) => void; unsaved: ReadonlySet<number>; selectionDisabled: boolean;
@@ -36,7 +37,7 @@ function GestureIcon({ position, children, selected, onSelect, disabled, unsaved
     title={label} onClick={() => onSelect(position)}><span aria-hidden="true">{children}</span></button>;
 }
 
-function PhysicalPad({ keys, side, values, selected, disabled, onChange, onSelect, showExtended, showRotation,
+function PhysicalPad({ cutout, keys, side, values, selected, disabled, onChange, onSelect, showExtended, showRotation,
   mirrored, unsaved, selectionDisabled, threeFingerDrag }: Omit<DiagramProps, "layouts" | "sideMask"> & { keys: Key[]; side: "左" | "右" }) {
   const row = keys.slice(0, 6);
   const padX = Math.min(...row.map(key => key.x)), padY = Math.min(...row.map(key => key.y));
@@ -52,6 +53,7 @@ function PhysicalPad({ keys, side, values, selected, disabled, onChange, onSelec
     width: `${w / width * 100}%`, height: `${h / height * 100}%`,
   });
   const regions = gestureRegions.map((_, index) => gestureRegionOnPad(index, mirrored, side === "右"));
+  if (cutout) regions[7].cutout = true;
   const activeIndex = selected === null ? -1 : gestureRegionIndex(selected);
   const active = regions[activeIndex];
   const bounds = active && values ? regionBounds(active, values) : null;
@@ -80,7 +82,7 @@ function PhysicalPad({ keys, side, values, selected, disabled, onChange, onSelec
         {showExtended && regions.map((region, index) => {
           const position = gestureRegionPositions[index][0];
           return <GestureIcon key={position} position={position} {...marker}
-            style={{left: `${anchor(region.x)}%`, top: `${anchor(region.y)}%`}}>{region.arrow}</GestureIcon>;
+            style={region.cutout ? {left: region.x === "end" ? "67%" : "33%", top: "78%", zIndex: 3} : {left: `${anchor(region.x)}%`, top: `${anchor(region.y)}%`}}>{region.arrow}</GestureIcon>;
         })}
         <div className="gesture-pad-center">
           {gestureGroups.map(group => {
@@ -105,7 +107,7 @@ function PhysicalPad({ keys, side, values, selected, disabled, onChange, onSelec
           style={{
             "--gesture-resize-cursor": active.x === "center" ? "ns-resize" : active.y === "center" ? "ew-resize"
               : active.x === active.y ? "nwse-resize" : "nesw-resize",
-            left: `${active.x === "start" ? bounds.width : active.x === "end" ? bounds.left : 64}%`,
+            left: `${active.x === "start" ? bounds.left + bounds.width : active.x === "end" ? bounds.left : 64}%`,
             top: `${active.y === "start" ? bounds.height : active.y === "end" ? bounds.top : 64}%`,
           } as CSSProperties}
           onPointerDown={event => {

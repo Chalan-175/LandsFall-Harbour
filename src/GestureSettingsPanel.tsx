@@ -13,14 +13,18 @@ import {
 } from "./gestureSettingsProtocol";
 import type { GestureSettings, GestureSnapshot } from "./gestureSettingsProtocol";
 
-type Props = { callRpc: StudioRpcCall | null; unlocked: boolean; onSupported: (supported: boolean) => void;
+import { CORNER_ACTIONS } from "./touchAssist";
+
+type Props = { layerId?: number; sources: { id: number; name: string }[];
+  copyDisabled: boolean; copyBindings: (id: number) => void; callRpc: StudioRpcCall | null; unlocked: boolean; onSupported: (supported: boolean) => void;
   onDirty: (dirty: boolean) => void; layouts: PhysicalLayouts | null; sideMask: number | null;
   showDiagram: boolean; showExtended: boolean; showRotation: boolean; tipTapBindingCount: number; selected: number | null;
   onSelect: (position: number) => void; renderBindingEditor: (position: number, heading: string) => ReactNode;
   canHoldTipTap: (position: number) => boolean; selectionDisabled: boolean; unsavedBindings: ReadonlySet<number> };
 
-export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, onDirty, layouts, sideMask,
+export default function GestureSettingsPanel({ layerId, sources, copyDisabled, copyBindings, callRpc, unlocked, onSupported, onDirty, layouts, sideMask,
   showDiagram, showExtended, showRotation, tipTapBindingCount, selected, onSelect, renderBindingEditor, canHoldTipTap, selectionDisabled, unsavedBindings }: Props) {
+  const [sourceId, setSourceId] = useState<number | null>(null);
   const [index, setIndex] = useState<number | null>(null);
   const [current, setCurrent] = useState<GestureSnapshot | null>(null);
   const [draft, setDraft] = useState<GestureSettings | null>(null);
@@ -154,7 +158,38 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
 
   const disabledTaps = draft?.disabledTaps;
   const swipeTravelMm = draft?.swipeTravelMm;
+  const source = sources.find(item => item.id === sourceId) ?? sources[0];
+  const actions = layerId === undefined ? undefined : draft?.cornerActions?.[layerId];
+  function updateCorners(row: number[]) {
+    setError("");
+    setDraft(previous => previous?.cornerActions ? { ...previous,
+      cornerActions: previous.cornerActions.map((value, id) => id === layerId ? row : value) } : previous);
+  }
   return <div className="gesture-response-settings">
+    {layerId !== undefined && source && <fieldset className="gesture-mode-fields" disabled={copyDisabled || !canWrite}>
+      <legend>ほかのレイヤーからコピー</legend>
+      <label>コピー元<select value={source.id} onChange={e => setSourceId(Number(e.target.value))}>
+        {sources.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></label>
+      <button type="button" className="secondary-button" onClick={() => {
+        copyBindings(source.id);
+        const row = draft?.cornerActions?.[source.id];
+        if (row) updateCorners([...row]);
+      }}>選択中のレイヤーにコピー</button>
+      <p className="keymap-help">選択中のレイヤーのジェスチャー割り当て{actions && "と角タップ"}を上書きします。物理キーと全レイヤー共通の設定は変わりません。</p>
+    </fieldset>}
+    {actions && <fieldset className="gesture-mode-fields" disabled={!unlocked}>
+      <legend>角タップ（選択中のレイヤー）</legend>
+      <div className="touch-assist-corners">
+        {["上・外側", "上・内側", "下・外側", "下・内側"].map((label, i) =>
+          <label key={label}>{label}<select value={actions[i]} onChange={event => {
+            const row = [...actions];
+            row[i] = Number(event.target.value);
+            updateCorners(row);
+          }}>{CORNER_ACTIONS.map((name, id) => <option key={id} value={id}>{name}</option>)}</select></label>)}
+      </div>
+      <p className="keymap-help">左右は鏡像で、全接続先に適用します。角スワイプと同じ範囲を短くタップすると、通常の左クリックに代わって発動します。内側下の角は親指キーの切り欠きにあります。</p>
+    </fieldset>}
     {disabledTaps !== undefined && <fieldset className="gesture-mode-fields gesture-tap-options" disabled={!unlocked}
       aria-describedby="gesture-tap-scope">
       <legend>タップ（通常マウスモード）</legend>
@@ -185,7 +220,7 @@ export default function GestureSettingsPanel({ callRpc, unlocked, onSupported, o
       </p>
     </fieldset>}
     <div className="gesture-editor-layout">
-    {showDiagram && <GestureRegionEditor layouts={layouts} sideMask={sideMask} values={draft?.regions} disabled={!unlocked}
+    {showDiagram && <GestureRegionEditor cutout={!!draft?.cornerActions} layouts={layouts} sideMask={sideMask} values={draft?.regions} disabled={!unlocked}
       showExtended={showExtended} showRotation={showRotation && !!draft?.rotation} tipTapBindingCount={tipTapBindingCount} threeFingerDrag={draft?.threeFingerAction === "drag"} mirrored={mirrored} selected={selected} onSelect={onSelect}
       onChange={setRegions} unsaved={unsavedBindings} selectionDisabled={selectionDisabled} />}
     {showDiagram && canSelect && selected !== null && <section className="gesture-selected-settings"

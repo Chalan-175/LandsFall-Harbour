@@ -1487,7 +1487,20 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
                       if (session) void loadKeymap(session);
                     }}>再読み込み</button>}
                   </p>}
-                <GestureSettingsPanel callRpc={deviceName && (gestureSettingsAvailable || gestureSettingsSupported) ? connection.current?.call ?? null : null}
+                <GestureSettingsPanel layerId={gestureLayer?.id}
+                  sources={keymap.status === "ready" ? layersWithGestureBindings
+                    .filter(layer => layer.id !== gestureLayer?.id && layer.bindings.length === gestureBindingCount)
+                    .map(layer => ({ id: layer.id, name: layer.name || `レイヤー ${keymap.data.layers.indexOf(layer)}` })) : []}
+                  copyDisabled={!canWriteKeymap || !!invalidDrafts}
+                  copyBindings={id => {
+                    const source = layersWithGestureBindings.find(layer => layer.id === id);
+                    if (!source || !gestureLayer) return;
+                    for (let pos = landsfallPhysicalKeyCount; pos < gestureBindingCount; pos++) {
+                      const binding = draftForEditor(source, pos)?.binding ?? source.bindings[pos];
+                      stageBinding(gestureLayer.id, pos, gestureLayer.bindings[pos], { ...binding });
+                    }
+                  }}
+                  callRpc={deviceName && (gestureSettingsAvailable || gestureSettingsSupported) ? connection.current?.call ?? null : null}
                   unlocked={studioUnlocked === true} onSupported={setGestureSettingsSupported} onDirty={setGestureSettingsDirty}
                   layouts={keymap.status === "ready" ? keymap.physicalLayouts : null} sideMask={activationMask}
                   showDiagram={!!gestureLayer} showExtended={showExtendedGestures} showRotation={showRotationGesture} tipTapBindingCount={showTipTap ? gestureBindingCount : 0} selected={selectedGesture}

@@ -49,7 +49,7 @@ export type RotationSettings = { sensitivity: number; modes: number[] };
 export type GestureSettings = { continuous: boolean; single: boolean; sensitivity: number[];
   regions?: number[]; edgeTriggers?: EdgeTrigger[]; cornerTravel?: number; modes?: number[];
   threeFingerAction?: ThreeFingerAction; dragReleaseMs?: number; disabledTaps?: number; rotation?: RotationSettings; tipTapHold?: number;
-  swipeTravelMm?: number };
+  cornerActions?: number[][]; swipeTravelMm?: number };
 export type GestureSnapshot = { apiVersion: number; revision: number; status: number;
   applied: GestureSettings; saved: GestureSettings };
 
@@ -63,7 +63,8 @@ export function encodeSettings(value: GestureSettings) {
 }
 
 export function equalGestureSettings(a: GestureSettings, b: GestureSettings) {
-  return a.swipeTravelMm === b.swipeTravelMm &&
+  return JSON.stringify(a.cornerActions) === JSON.stringify(b.cornerActions) &&
+    a.swipeTravelMm === b.swipeTravelMm &&
     a.tipTapHold === b.tipTapHold && a.rotation?.sensitivity === b.rotation?.sensitivity &&
     (!a.rotation || a.rotation.modes.every((mode, index) => mode === b.rotation?.modes[index])) &&
     a.disabledTaps === b.disabledTaps && a.dragReleaseMs === b.dragReleaseMs && a.threeFingerAction === b.threeFingerAction && a.continuous === b.continuous && a.single === b.single &&
@@ -116,9 +117,24 @@ function decodeRotation(bytes: Uint8Array): RotationSettings {
   return { sensitivity, modes };
 }
 
+export function decodeCorners(bytes?: Uint8Array) {
+  if (bytes?.length !== 64 || bytes.some(pair => (pair & 15) > 4 || (pair >> 4) > 4))
+    throw new Error("レイヤー別の角タップ設定が不正です。");
+  return Array.from({ length: 32 }, (_, i) => [bytes[2 * i] & 15, bytes[2 * i] >> 4,
+    bytes[2 * i + 1] & 15, bytes[2 * i + 1] >> 4]);
+}
+
+export function encodeCorners(actions: number[][]) {
+  if (actions.length !== 32 || actions.some(row => row.length !== 4 ||
+      row.some(v => !Number.isInteger(v) || v < 0 || v > 4)))
+    throw new Error("レイヤー別の角タップ設定が不正です。");
+  return Uint8Array.from(actions.flatMap(([a, b, c, d]) => [a | b << 4, c | d << 4]));
+}
+
 export function decodeGestureSettings(bytes: Uint8Array): GestureSnapshot {
   const reader = protobuf.Reader.create(bytes);
   let version = 0, status = 0, revision = 0;
+  let appliedCorners: Uint8Array | undefined, savedCorners: Uint8Array | undefined;
   let appliedAction = 0, savedAction = 0;
   let appliedDragRelease = 0, savedDragRelease = 0;
   let appliedDisabledTaps = 0, savedDisabledTaps = 0;
@@ -144,12 +160,14 @@ export function decodeGestureSettings(bytes: Uint8Array): GestureSnapshot {
       case 106: savedRotation = reader.bytes(); break;
       case 112: appliedTipTapHold = reader.uint32(); break;
       case 120: savedTipTapHold = reader.uint32(); break;
+      case 162: appliedCorners = reader.bytes(); break;
+      case 170: savedCorners = reader.bytes(); break;
       case 144: appliedSwipeTravelMm = reader.uint32(); break;
       case 152: savedSwipeTravelMm = reader.uint32(); break;
       default: reader.skipType(tag & 7);
     }
   }
-  if ((version < 1 || version > 5) || !applied || !saved) {
+  if ((version < 1 || version > 6) || !applied || !saved) {
     throw new Error("ジェスチャー設定の RPC 版が未対応です。");
   }
   if (appliedAction > 2 || savedAction > 2 || !!appliedAction !== !!savedAction) {
@@ -199,6 +217,10 @@ export function decodeGestureSettings(bytes: Uint8Array): GestureSnapshot {
     active.swipeTravelMm = appliedSwipeTravelMm;
     stored.swipeTravelMm = savedSwipeTravelMm;
   }
+  if (version >= 6) {
+    active.cornerActions = decodeCorners(appliedCorners);
+    stored.cornerActions = decodeCorners(savedCorners);
+  }
   return { apiVersion: version, revision, status, applied: active, saved: stored };
 }
 
@@ -220,6 +242,7 @@ export async function callGestureSettings(
     if (settings.tipTapHold !== undefined) {
       request.uint32(64).uint32(settings.tipTapHold + 1);
     }
+    if (settings.cornerActions) request.uint32(90).bytes(encodeCorners(settings.cornerActions));
     if (settings.swipeTravelMm !== undefined) {
       request.uint32(80).uint32(settings.swipeTravelMm);
     }
