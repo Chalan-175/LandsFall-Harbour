@@ -3,9 +3,16 @@ import type { Writer as ProtoWriter } from "protobufjs/minimal.js";
 const { Reader, Writer } = protobuf;
 
 export const ACTIVATION_SUBSYSTEM = "landsfall__trackpad_activation";
-export type ActivationPolicy = { schemaVersion: number; layerIds: number[]; sideMask: number };
+// API 3/schema 2 extension: capability 7 promises an explicit uint32 in
+// Policy field 4, including zero. Bits use stable ZMK layer IDs, not row indices.
+// Older firmware omits both; never synthesize a mask for its requests.
+export type ActivationPolicy = {
+  schemaVersion: number; layerIds: number[]; sideMask: number;
+  typingGuardLayerMask?: number;
+};
 export type ActivationCapabilities = {
   apiVersion: number; schemaVersion: number; selectableLayerIds: number[]; protectedLayerIds: number[]; centralSideMask?: number; requiredSideMask?: number;
+  supportsTypingGuard?: boolean;
 };
 export type SideState = { lifecycle: number; connected: boolean; synchronized: boolean;
   requestedMode: number; actualMode: number; transitioning: boolean; outputEnabled: boolean; error: number };
@@ -30,7 +37,7 @@ export function sideStateLabel(state: SideState | null | undefined): string {
 }
 export type ActivationSnapshot = {
   saved: ActivationPolicy; applied: ActivationPolicy; revision: string; savedRevision: string;
-  temporary: boolean; requestedEnabled: boolean;
+  temporary: boolean; requestedEnabled: boolean; typingGuardPhase?: number;
   outputEnabled: boolean; left: SideState; right: SideState;
 };
 export type PeripheralConnection =
@@ -91,11 +98,43 @@ function ids(record: Fields, field: number): number[] {
     return result;
   });
 }
+const validId = (id: number) => Number.isInteger(id) && id >= 0 && id < 32;
+function validLayerIds(layerIds: number[]): boolean {
+  return layerIds.every(validId) && new Set(layerIds).size === layerIds.length;
+}
+
+function validGuardMask({ layerIds, typingGuardLayerMask: mask }: ActivationPolicy): boolean {
+  if (mask === undefined) return true;
+  const enabled = layerIds.reduce((bits, id) => bits | (1 << id), 0);
+  return Number.isInteger(mask) && mask >= 0 && mask <= 0xffffffff && (mask & ~enabled) === 0;
+}
+
+export function layerGuarded(policy: ActivationPolicy, id: number): boolean {
+  return validId(id) && !!((policy.typingGuardLayerMask ?? 0) & (1 << id));
+}
+
+export function setLayerGuard(policy: ActivationPolicy, id: number, checked: boolean): ActivationPolicy {
+  const mask = policy.typingGuardLayerMask;
+  if (mask === undefined || !validId(id) || !policy.layerIds.includes(id)) return policy;
+  return { ...policy, typingGuardLayerMask: (checked ? mask | (1 << id) : mask & ~(1 << id)) >>> 0 };
+}
+
+export function setActivationLayer(policy: ActivationPolicy, id: number, checked: boolean): ActivationPolicy {
+  if (!validId(id) || checked === policy.layerIds.includes(id)) return policy;
+  // Removing an enabled layer must clear its guard in the same revision.
+  if (!checked) return { ...setLayerGuard(policy, id, false), layerIds: policy.layerIds.filter(item => item !== id) };
+  return { ...policy, layerIds: [...policy.layerIds, id].sort((a, b) => a - b) };
+}
+
 function policy(bytes: Uint8Array): ActivationPolicy {
   const record = fields(bytes);
-  const result = { schemaVersion: num(record, 1), layerIds: ids(record, 2), sideMask: num(record, 3) };
-  if (result.schemaVersion !== 2 || result.sideMask > 3 || result.layerIds.some((id) => id >= 32) ||
-      new Set(result.layerIds).size !== result.layerIds.length) {
+  const mask = value(record, 4);
+  if (mask !== undefined && (typeof mask !== "number" || record.get(4)?.length !== 1)) {
+    throw new Error("打鍵ガードの設定が不正です。");
+  }
+  const result = { schemaVersion: num(record, 1), layerIds: ids(record, 2), sideMask: num(record, 3),
+    ...(mask === undefined ? {} : { typingGuardLayerMask: mask }) };
+  if (result.schemaVersion !== 2 || result.sideMask > 3 || !validLayerIds(result.layerIds) || !validGuardMask(result)) {
     throw new Error("有効レイヤー設定の形式または版が不正です。");
   }
   return result;
@@ -107,6 +146,7 @@ function snapshot(bytes: Uint8Array): ActivationSnapshot {
   }
   return { saved: policy(required(record, 1)), applied: policy(required(record, 2)), revision, savedRevision,
     temporary: num(record, 5) !== 0, requestedEnabled: num(record, 6) !== 0,
+    typingGuardPhase: num(record, 12), // 1 = LP2 requested; 2 = confirming all contacts are up.
     outputEnabled: num(record, 8) !== 0,
     left: decodeSideState(required(record, 10)),
     right: decodeSideState(required(record, 11)) };
@@ -120,14 +160,19 @@ function revisionField(writer: ProtoWriter, field: number, revision: string) {
 }
 export function validateActivationPolicy(policy: ActivationPolicy, caps: ActivationCapabilities): string | null {
   if (caps.apiVersion === 3 && (policy.sideMask & (caps.requiredSideMask ?? 0)) !== caps.requiredSideMask) return "セントラル側のTPは使用対象から外せません。";
-  if (![2, 3].includes(caps.apiVersion) || policy.schemaVersion !== 2 || policy.schemaVersion !== caps.schemaVersion || (policy.schemaVersion === 2 && (!Number.isInteger(policy.sideMask) || policy.sideMask < 0 || policy.sideMask > 3)) || new Set(policy.layerIds).size !== policy.layerIds.length ||
-      policy.layerIds.some((id) => !Number.isInteger(id) || !caps.selectableLayerIds.includes(id) || caps.protectedLayerIds.includes(id))) {
+  if (!!caps.supportsTypingGuard !== (policy.typingGuardLayerMask !== undefined) || !validGuardMask(policy)) {
+    return "打鍵ガードと有効レイヤーの設定が一致しません。使用設定を再読み込みしてください。";
+  }
+  if (![2, 3].includes(caps.apiVersion) || policy.schemaVersion !== 2 || policy.schemaVersion !== caps.schemaVersion ||
+      !Number.isInteger(policy.sideMask) || policy.sideMask < 0 || policy.sideMask > 3 || !validLayerIds(policy.layerIds) ||
+      policy.layerIds.some((id) => !caps.selectableLayerIds.includes(id) || caps.protectedLayerIds.includes(id))) {
     return "選択できないレイヤーが含まれています。レイヤー一覧を再読み込みしてください。";
   }
   return null;
 }
 export function equalActivationPolicies(a: ActivationPolicy, b: ActivationPolicy): boolean {
-  return a.schemaVersion === b.schemaVersion && a.sideMask === b.sideMask && a.layerIds.length === b.layerIds.length &&
+  return a.schemaVersion === b.schemaVersion && a.sideMask === b.sideMask &&
+    a.typingGuardLayerMask === b.typingGuardLayerMask && a.layerIds.length === b.layerIds.length &&
     a.layerIds.every((id) => b.layerIds.includes(id));
 }
 export function encodeActivationRequest(operation: ActivationOperation, selected?: ActivationPolicy, revision?: string): Uint8Array {
@@ -136,13 +181,11 @@ export function encodeActivationRequest(operation: ActivationOperation, selected
   if (operation === "applyTemporary") {
     if (!selected || selected.schemaVersion !== 2) throw new Error("有効レイヤー設定が必要です。");
     const inner = Writer.create().uint32(8).uint32(selected.schemaVersion);
-    if (selected.layerIds.some((id) => !Number.isInteger(id) || id < 0 || id >= 32) ||
-        new Set(selected.layerIds).size !== selected.layerIds.length) throw new Error("レイヤーIDが不正です。");
+    if (!validLayerIds(selected.layerIds) || !validGuardMask(selected)) throw new Error("レイヤーIDまたは打鍵ガードが不正です。");
     for (const id of selected.layerIds) inner.uint32(16).uint32(id);
-    if (selected.schemaVersion === 2) {
-      if (!Number.isInteger(selected.sideMask) || selected.sideMask < 0 || selected.sideMask > 3) throw new Error("使用側の指定が不正です。");
-      inner.uint32(24).uint32(selected.sideMask!);
-    }
+    if (!Number.isInteger(selected.sideMask) || selected.sideMask < 0 || selected.sideMask > 3) throw new Error("使用側の指定が不正です。");
+    inner.uint32(24).uint32(selected.sideMask);
+    if (selected.typingGuardLayerMask !== undefined) inner.uint32(32).uint32(selected.typingGuardLayerMask);
     body.uint32(10).bytes(inner.finish());
     if (revision === undefined) throw new Error("revision が必要です。");
     revisionField(body, 2, revision);
@@ -161,8 +204,15 @@ export function decodeActivationReply(bytes: Uint8Array): ActivationReply {
     if (api === 3 && (![1, 2].includes(central) || requiredMask !== central)) {
       throw new Error("セントラル側の情報が不正です。");
     }
-    return { kind: "capabilities", capabilities: { apiVersion: num(caps, 1), schemaVersion: num(caps, 2),
-      selectableLayerIds: ids(caps, 3), protectedLayerIds: ids(caps, 4), centralSideMask: central, requiredSideMask: requiredMask } };
+    const selectableLayerIds = ids(caps, 3), protectedLayerIds = ids(caps, 4);
+    const guard = value(caps, 7) ?? 0;
+    if (!validLayerIds(selectableLayerIds) || !validLayerIds(protectedLayerIds) ||
+        (guard !== 0 && (guard !== 1 || api !== 3)) || (caps.get(7)?.length ?? 0) > 1) {
+      throw new Error("有効レイヤーの対応情報が不正です。");
+    }
+    return { kind: "capabilities", capabilities: { apiVersion: api, schemaVersion: num(caps, 2),
+      selectableLayerIds, protectedLayerIds, centralSideMask: central, requiredSideMask: requiredMask,
+      supportsTypingGuard: guard === 1 } };
   }
   if (message(record, 2)) return { kind: "snapshot", snapshot: snapshot(required(record, 2)) };
   if (message(record, 3)) {
