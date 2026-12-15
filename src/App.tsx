@@ -26,6 +26,7 @@ import { connectSerial } from "./serialTransport";
 import BindingParameters from "./BindingParameters";
 import { bindingLabel, parameters, accepts, defaultParameter } from "./keymapPresentation";
 import ScrollRegion from "./ScrollRegion";
+import FirmwarePanel from "./FirmwarePanel";
 import PointerPlayground from "./PointerPlayground";
 import TrackpadSettingsPanel from "./TrackpadSettingsPanel";
 import HostBaseLayerPanel from "./HostBaseLayerPanel";
@@ -1195,6 +1196,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
             onClick={() => void connect(true)}>{connecting === "webusb" ? "WebUSB 接続中…" : "WebUSB で接続（試験版）"}</button>
         </>}
       </main>}
+      {!deviceName && !isLoading && !isClosing && !closeFailed && <FirmwarePanel />}
       {deviceName && studioUnlocked === false && <StudioUnlockGuide />}
       {deviceName && studioUnlocked === null && <main className="connection-gate" role="status">Studio のロック状態を確認しています。</main>}
       <div className={`app-body ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${menuOpen ? "mobile-menu-open" : ""}`} hidden={!deviceName || studioUnlocked !== true} inert={!deviceName || studioUnlocked !== true}>
