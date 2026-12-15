@@ -82,7 +82,7 @@ function PhysicalPad({ cutout, keys, side, values, selected, disabled, onChange,
         {showExtended && regions.map((region, index) => {
           const position = gestureRegionPositions[index][0];
           return <GestureIcon key={position} position={position} {...marker}
-            style={region.cutout ? {left: region.x === "end" ? "67%" : "33%", top: "78%", zIndex: 3} : {left: `${anchor(region.x)}%`, top: `${anchor(region.y)}%`}}>{region.arrow}</GestureIcon>;
+            style={{left: `${anchor(region.x)}%`, top: `${region.cutout ? 67 : anchor(region.y)}%`}}>{region.arrow}</GestureIcon>;
         })}
         <div className="gesture-pad-center">
           {gestureGroups.map(group => {

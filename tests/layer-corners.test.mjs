@@ -42,7 +42,7 @@ test("both thumb cutouts resize from the mirrored row-three anchor", () => {
     const region = { ...gestureRegionOnPad(7, true, right), cutout: true };
     const { left, top, width, height } = regionBounds(region, values);
     assert.equal(top + height, 75);
-    assert.ok(Math.abs((right ? left : left + width) - (right ? 100 : 200) / 3) < 1e-9);
+    assert.equal(right ? left : left + width, right ? 0 : 100);
     assert.deepEqual(resizeRegion(region, values, (right ? left + width : left) / 100, top / 100), values);
   }
 });

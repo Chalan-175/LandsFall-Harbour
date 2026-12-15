@@ -188,7 +188,7 @@ export default function GestureSettingsPanel({ layerId, sources, copyDisabled, c
             updateCorners(row);
           }}>{CORNER_ACTIONS.map((name, id) => <option key={id} value={id}>{name}</option>)}</select></label>)}
       </div>
-      <p className="keymap-help">左右は鏡像で、全接続先に適用します。角スワイプと同じ範囲を短くタップすると、通常の左クリックに代わって発動します。内側下の角は親指キーの切り欠きにあります。</p>
+      <p className="keymap-help">左右は鏡像で、全接続先に適用します。角スワイプと同じ範囲を短くタップすると、通常の左クリックに代わって発動します。内側下の角は、最も内側の列の上から3段目の下端です。</p>
     </fieldset>}
     {disabledTaps !== undefined && <fieldset className="gesture-mode-fields gesture-tap-options" disabled={!unlocked}
       aria-describedby="gesture-tap-scope">
