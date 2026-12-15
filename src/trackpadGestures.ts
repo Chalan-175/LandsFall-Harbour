@@ -31,6 +31,11 @@ export const legacyTipTapBindingCount = 76;
 export const directionalTipTapBindingCount = 78;
 export const cornerTapPositions = [78, 79, 80, 81] as const;
 export const cornerTapBindingCount = 82;
+export const singleTapPositions = [82, 83, 84, 85] as const;
+export const singleTapBindingCount = 86;
+export function isSingleTapGesture(position: number) {
+  return position >= cornerTapBindingCount && position < singleTapBindingCount;
+}
 // Old layer settings used 1..4 for right, middle, back, forward.
 // Mouse Key Press uses a bit mask with bit 0 reserved for left click.
 export function legacyCornerButton(action: number, behavior: string) {
@@ -46,7 +51,7 @@ export const tipTapPositions = [[74, 75], [76, 77]] as const;
 export function hasExtendedGestureBindings(bindingCount: number) {
   return bindingCount === extendedGestureBindingCount || bindingCount === rotationGestureBindingCount ||
     bindingCount === legacyTipTapBindingCount || bindingCount === directionalTipTapBindingCount ||
-    bindingCount === cornerTapBindingCount;
+    bindingCount === cornerTapBindingCount || bindingCount === singleTapBindingCount;
 }
 export const extendedGestureGroups = [
   { title: "辺", labels: ["上辺・左", "上辺・右", "下辺・左", "下辺・右",
@@ -82,6 +87,7 @@ export function gestureSettingsIndices(position: number) {
 }
 
 export function gestureName(position: number, mirrored: boolean) {
+  if (isSingleTapGesture(position)) return `${position - cornerTapBindingCount + 1}本指シングルタップ`;
   if (position >= 78 && position < cornerTapBindingCount)
     return ["上・外側", "上・内側", "下・外側", "下・内側"][position - 78] + "の角タップ";
   if (position < 58) {

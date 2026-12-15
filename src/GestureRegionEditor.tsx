@@ -10,7 +10,7 @@ import {
 import {
   gestureRegionOnPad, gestureRegions, padWidthMm, padHeightMm, regionBounds, regionIndices, resizeRegion,
 } from "./gestureRegionGeometry";
-import { enabledGesturePads, gestureGroups, gesturePair, gesturePairName, gestureRegionIndex,
+import { singleTapPositions, singleTapBindingCount, enabledGesturePads, gestureGroups, gesturePair, gesturePairName, gestureRegionIndex,
   cornerTapForSwipe, directionalTipTapBindingCount, gestureRegionPositions, tipTapPositions } from "./trackpadGestures";
 
 const threeFingerPositions = gestureGroups[0].gestures.map(gesture => gesture.position);
@@ -163,6 +163,15 @@ export default function GestureRegionEditor({ layouts, sideMask, ...props }: Dia
           })}
       </div>
     </>}
+    {props.tipTapBindingCount === singleTapBindingCount && <div className="gesture-region-list">
+      {singleTapPositions.map(position =>
+        <button key={position} type="button"
+          className={`gesture-cell${props.unsaved.has(position) ? " unsaved" : ""}`}
+          aria-pressed={props.selected === position}
+          disabled={props.selectionDisabled} onClick={() => props.onSelect(position)}>
+          {gesturePairName(position, props.mirrored)}
+        </button>)}
+    </div>}
     {tipTapPositions.filter(([position]) => position < props.tipTapBindingCount).map(pair =>
       <button key={pair[0]} type="button"
         className={`gesture-cell${pair.some(position => props.unsaved.has(position)) ? " unsaved" : ""}`}
