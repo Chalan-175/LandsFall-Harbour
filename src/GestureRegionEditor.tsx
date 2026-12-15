@@ -11,7 +11,7 @@ import {
   gestureRegionOnPad, gestureRegions, padWidthMm, padHeightMm, regionBounds, regionIndices, resizeRegion,
 } from "./gestureRegionGeometry";
 import { enabledGesturePads, gestureGroups, gesturePair, gesturePairName, gestureRegionIndex,
-  directionalTipTapBindingCount, gestureRegionPositions, tipTapPositions } from "./trackpadGestures";
+  cornerTapForSwipe, directionalTipTapBindingCount, gestureRegionPositions, tipTapPositions } from "./trackpadGestures";
 
 const threeFingerPositions = gestureGroups[0].gestures.map(gesture => gesture.position);
 const threeFingerDragName = "3本指ドラッグ";
@@ -30,7 +30,8 @@ function GestureIcon({ position, children, selected, onSelect, disabled, unsaved
     disabled: boolean; unsaved: ReadonlySet<number>; mirrored: boolean; style?: CSSProperties; side?: string; drag?: boolean }) {
   const pair = drag ? threeFingerPositions : gesturePair(position);
   const label = drag ? threeFingerDragName : gesturePairName(position, mirrored);
-  const changed = pair.some(item => unsaved.has(item));
+  const tap = cornerTapForSwipe(position);
+  const changed = pair.some(item => unsaved.has(item)) || (tap !== undefined && unsaved.has(tap));
   return <button type="button" className={`gesture-region-icon${changed ? " unsaved" : ""}`}
     style={style} aria-pressed={selected !== null && pair.includes(selected)} disabled={disabled}
     aria-label={`${side ? `${side}パッド・` : ""}${label}${changed ? "（未保存）" : ""}`}
@@ -150,10 +151,11 @@ export default function GestureRegionEditor({ layouts, sideMask, ...props }: Dia
           .filter(position => gesturePair(position)[0] === position &&
             (!props.threeFingerDrag || !threeFingerPositions.includes(position) || position === threeFingerPositions[0]))
           .map(position => {
+            const tap = cornerTapForSwipe(position);
             const drag = props.threeFingerDrag && position === threeFingerPositions[0];
             const pair = drag ? threeFingerPositions : gesturePair(position);
             return <button key={position}
-              className={`gesture-cell${pair.some(item => props.unsaved.has(item)) ? " unsaved" : ""}`}
+              className={`gesture-cell${pair.some(item => props.unsaved.has(item)) || (tap !== undefined && props.unsaved.has(tap)) ? " unsaved" : ""}`}
               type="button" aria-pressed={props.selected !== null && pair.includes(props.selected)}
               disabled={props.selectionDisabled} onClick={() => props.onSelect(position)}>
               {drag ? threeFingerDragName : gesturePairName(position, props.mirrored)}
@@ -166,7 +168,7 @@ export default function GestureRegionEditor({ layouts, sideMask, ...props }: Dia
         className={`gesture-cell${pair.some(position => props.unsaved.has(position)) ? " unsaved" : ""}`}
         aria-pressed={pair.some(position => position === props.selected)}
         disabled={props.selectionDisabled} onClick={() => props.onSelect(pair[0])}>
-        {props.tipTapBindingCount === directionalTipTapBindingCount ? gesturePairName(pair[0], props.mirrored) : "TipTap"}
+        {props.tipTapBindingCount >= directionalTipTapBindingCount ? gesturePairName(pair[0], props.mirrored) : "TipTap"}
       </button>)}
   </section>;
 }

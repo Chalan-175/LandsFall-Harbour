@@ -2,7 +2,7 @@ import type { ActivationPolicy, PeripheralConnection } from "./trackpadActivatio
 import GestureSettingsPanel from "./GestureSettingsPanel";
 import GestureSettingsActions from "./GestureSettingsActions";
 import { gestureEditIds } from "./settingsEditOperations";
-import { hasExtendedGestureBindings, hasGestureBindings, landsfallPhysicalKeyCount, rotationGestureBindingCount, legacyTipTapBindingCount } from "./trackpadGestures";
+import { cornerTapPositions, legacyCornerButton, hasExtendedGestureBindings, hasGestureBindings, landsfallPhysicalKeyCount, rotationGestureBindingCount, legacyTipTapBindingCount } from "./trackpadGestures";
 import { createSettingsRegistry, SettingsEditsContext, SettingsTransitionContext, useAutoApply, useSettingsEdit, useSettingsLeave } from "./settingsEdits";
 import MaterialIcon from "./MaterialIcon";
 import WorkspaceTabs from "./WorkspaceTabs";
@@ -1136,6 +1136,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     hasExtendedGestureBindings(layer.bindings.length));
   const showExtendedGestures = gestureSettingsSupported &&
     hasExtendedGestureBindings(gestureLayer?.bindings.length ?? 0);
+  const mousePress = behaviorIds.find(id => /^mouse key press$/i.test(behaviorNames[id]));
   const gestureBindingCount = gestureLayer?.bindings.length ?? 0;
   const showTipTap = hasExtendedGestureBindings(gestureBindingCount) && gestureBindingCount >= legacyTipTapBindingCount;
   const showRotationGesture = showExtendedGestures &&
@@ -1491,6 +1492,17 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
                   sources={keymap.status === "ready" ? layersWithGestureBindings
                     .filter(layer => layer.id !== gestureLayer?.id && layer.bindings.length === gestureBindingCount)
                     .map(layer => ({ id: layer.id, name: layer.name || `レイヤー ${keymap.data.layers.indexOf(layer)}` })) : []}
+                  importCorners={mousePress === undefined ? undefined : row => {
+                    if (!gestureLayer) return;
+                    cornerTapPositions.forEach((pos, i) => {
+                      const original = gestureLayer.bindings[pos];
+                      const current = draftForEditor(gestureLayer, pos)?.binding ?? original;
+                      const button = current && legacyCornerButton(row[i], behaviorNames[current.behaviorId]);
+                      if (button === undefined) return;
+                      stageBinding(gestureLayer.id, pos, original,
+                        { behaviorId: mousePress, param1: button, param2: 0 });
+                    });
+                  }}
                   copyDisabled={!canWriteKeymap || !!invalidDrafts}
                   copyBindings={id => {
                     const source = layersWithGestureBindings.find(layer => layer.id === id);

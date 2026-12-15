@@ -19,9 +19,14 @@ export function keyLabel(value:number):string {
 export function accepts(p:Parameter, value:number):boolean {
  return !Number.isInteger(value) || value < 0 || value > 0xffffffff ? false : p.nil !== undefined ? value === 0 : p.constant !== undefined ? value === p.constant : p.range ? value >= p.range.min && value <= p.range.max : p.layerId !== undefined ? Number.isInteger(value) && value >= 0 : p.hidUsage !== undefined ? ((value >>> 16 & 255) === 7 ? (value & 65535) <= p.hidUsage.keyboardMax : (value >>> 16 & 255) === 12 && (value & 65535) <= p.hidUsage.consumerMax) : false;
 }
+const mouseButtons = new Map([[1, "左クリック"], [2, "右クリック"], [4, "中クリック"], [8, "戻る"], [16, "進む"]]);
+
 export function parameters(detail:Detail | undefined, param:'param1'|'param2', first:number):Parameter[] {
  if(!detail) return [];
- return detail.metadata.filter(set=>param==='param1'||set.param1.some(p=>accepts(p,first))||set.param1.length===0).flatMap(set=>set[param]);
+ const options = detail.metadata.filter(set=>param==='param1'||set.param1.some(p=>accepts(p,first))||set.param1.length===0).flatMap(set=>set[param]);
+ if (param !== "param1" || !/^mouse key press$/i.test(detail.displayName)) return options;
+ return options.map(option => option.constant === undefined ? option :
+   { ...option, name: mouseButtons.get(option.constant) ?? option.name });
 }
 const compactKeys: Record<string, string> = {
  Backspace: '⌫', Enter: '↵', Space: '␣', 'Caps Lock': 'Caps',

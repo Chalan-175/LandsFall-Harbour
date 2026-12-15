@@ -54,7 +54,8 @@ export default function BindingParameters({ detail, binding, layers, onChange }:
     const hid = options.find(option => option.hidUsage)?.hidUsage;
     const layer = options.some(option => option.layerId);
     const range = options.find(option => option.range)?.range;
-    const label = tap ? param === "param1" ? "▬ 長押し" : "● 単押し" :
+    const label = /^mouse key press$/i.test(detail?.displayName ?? "") ? "マウスボタン" :
+      tap ? param === "param1" ? "▬ 長押し" : "● 単押し" :
       gestureScroll && param === "param2" ? "スクロール方向" :
         [...new Set(options.map(option => option.name).filter(Boolean))].join(" / ") ||
           (param === "param1" ? "キー / 操作" : "値");

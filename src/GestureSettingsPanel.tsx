@@ -1,6 +1,6 @@
 import GestureRegionEditor, { GestureRegionControls } from "./GestureRegionEditor";
 import WarningMessage from "./WarningMessage";
-import { legacyTipTapBindingCount, tipTapPositions, gestureDirectionName, gestureGroups, gesturePair, gesturePairName, gestureSettingsIndices, isPinchGesture, isRotationGesture, isTipTapGesture } from "./trackpadGestures";
+import { cornerTapBindingCount, cornerTapForSwipe, legacyTipTapBindingCount, tipTapPositions, gestureDirectionName, gestureGroups, gesturePair, gesturePairName, gestureSettingsIndices, isPinchGesture, isRotationGesture, isTipTapGesture } from "./trackpadGestures";
 import type { ReactNode } from "react";
 import type { PhysicalLayouts } from "@zmkfirmware/zmk-studio-ts-client/keymap";
 import { useEffect, useRef, useState } from "react";
@@ -15,14 +15,14 @@ import type { GestureSettings, GestureSnapshot } from "./gestureSettingsProtocol
 
 import { CORNER_ACTIONS } from "./touchAssist";
 
-type Props = { layerId?: number; sources: { id: number; name: string }[];
+type Props = { importCorners?: (row: number[]) => void; layerId?: number; sources: { id: number; name: string }[];
   copyDisabled: boolean; copyBindings: (id: number) => void; callRpc: StudioRpcCall | null; unlocked: boolean; onSupported: (supported: boolean) => void;
   onDirty: (dirty: boolean) => void; layouts: PhysicalLayouts | null; sideMask: number | null;
   showDiagram: boolean; showExtended: boolean; showRotation: boolean; tipTapBindingCount: number; selected: number | null;
   onSelect: (position: number) => void; renderBindingEditor: (position: number, heading: string) => ReactNode;
   canHoldTipTap: (position: number) => boolean; selectionDisabled: boolean; unsavedBindings: ReadonlySet<number> };
 
-export default function GestureSettingsPanel({ layerId, sources, copyDisabled, copyBindings, callRpc, unlocked, onSupported, onDirty, layouts, sideMask,
+export default function GestureSettingsPanel({ importCorners, layerId, sources, copyDisabled, copyBindings, callRpc, unlocked, onSupported, onDirty, layouts, sideMask,
   showDiagram, showExtended, showRotation, tipTapBindingCount, selected, onSelect, renderBindingEditor, canHoldTipTap, selectionDisabled, unsavedBindings }: Props) {
   const [sourceId, setSourceId] = useState<number | null>(null);
   const [index, setIndex] = useState<number | null>(null);
@@ -159,6 +159,8 @@ export default function GestureSettingsPanel({ layerId, sources, copyDisabled, c
   const disabledTaps = draft?.disabledTaps;
   const swipeTravelMm = draft?.swipeTravelMm;
   const source = sources.find(item => item.id === sourceId) ?? sources[0];
+  const virtualCorners = tipTapBindingCount === cornerTapBindingCount;
+  const tapPosition = virtualCorners && selected !== null ? cornerTapForSwipe(selected) : undefined;
   const actions = layerId === undefined ? undefined : draft?.cornerActions?.[layerId];
   function updateCorners(row: number[]) {
     setError("");
@@ -174,11 +176,18 @@ export default function GestureSettingsPanel({ layerId, sources, copyDisabled, c
       <button type="button" className="secondary-button" onClick={() => {
         copyBindings(source.id);
         const row = draft?.cornerActions?.[source.id];
-        if (row) updateCorners([...row]);
+        if (!virtualCorners && row) updateCorners([...row]);
       }}>選択中のレイヤーにコピー</button>
       <p className="keymap-help">選択中のレイヤーのジェスチャー割り当て{actions && "と角タップ"}を上書きします。物理キーと全レイヤー共通の設定は変わりません。</p>
     </fieldset>}
-    {actions && <fieldset className="gesture-mode-fields" disabled={!unlocked}>
+    {virtualCorners && <div className="gesture-mode-fields">
+      <p className="keymap-help">図の角を選ぶと、角タップと中心へのスワイプを別々に割り当てられます。クリックや戻る・進むには Mouse Key Press を選びます。</p>
+      {actions?.some(Boolean) && <button type="button" className="secondary-button"
+        disabled={!importCorners || copyDisabled || !canWrite} onClick={() => importCorners?.(actions)}>
+        このレイヤーの旧角タップ設定を取り込む（None のみ）
+      </button>}
+    </div>}
+    {!virtualCorners && actions && <fieldset className="gesture-mode-fields" disabled={!unlocked}>
       <legend>角タップ（選択中のレイヤー）</legend>
       <div className="touch-assist-corners">
         {["上・外側", "上・内側", "下・外側", "下・内側"].map((label, i) =>
@@ -280,7 +289,12 @@ export default function GestureSettingsPanel({ layerId, sources, copyDisabled, c
         辺では両方向をNoneに設定してください。角の判定領域が重なる場合は角の設定も適用されます。
       </p>}
       {showSwipeBindings && <>
-        <h4 className="gesture-binding-title">キー割り当て</h4>
+        {tapPosition !== undefined && <>
+          <h4 className="gesture-binding-title">角タップ</h4>
+          <div className="gesture-binding-card">{renderBindingEditor(tapPosition, "短くタップ")}</div>
+          <p className="keymap-help">スワイプと同じ範囲で1回だけ発動します。None では通常のタップとして扱います。</p>
+        </>}
+        <h4 className="gesture-binding-title">{tapPosition !== undefined ? "角から中心へのスワイプ" : "キー割り当て"}</h4>
         <div className="gesture-binding-group">
           {directions.map(({ position, label, slot }) => {
             const hold = draft?.tipTapHold;
