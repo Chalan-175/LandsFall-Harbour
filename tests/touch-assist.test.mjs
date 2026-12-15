@@ -158,9 +158,9 @@ test("precision is independent of cursor inertia capabilities and does not expos
 });
 
 const edge = { 31: [100, 3000], 32: 600, 33: [30, 200], 34: 80 };
-const typing = { 30: [50, 1000] };
+const typing = { 30: [50, 1000], 37: 300 };
 const corners = { 35: 5, 36: 120 };
-const allFeatures = capabilities({ ...cursor, ...precision, ...typing, ...edge, ...corners });
+const allFeatures = capabilities({ ...cursor, ...precision, ...typing, ...corners });
 
 test("each firmware stage only offers the features it advertises", () => {
   const html = (features, values) => renderToStaticMarkup(panel(capabilities(features), values));
@@ -168,17 +168,16 @@ test("each firmware stage only offers the features it advertises", () => {
   assert.doesNotMatch(html({ ...cursor, ...precision }), /角タップ|打鍵|<svg/);
   assert.doesNotMatch(html(typing), /角タップ|外側端|<svg/);
   assert.match(html(typing), /打鍵ガード/);
-  assert.doesNotMatch(html(edge), /角タップ|<select/);
-  assert.equal((html(edge).match(/class="touch-assist-guard"/g) ?? []).length, 2);
-  assert.doesNotMatch(html(edge, { edgeTypingGuardDisabled: true }), /class="touch-assist-guard"/);
+  assert.equal(panel(capabilities(edge)), null);
+  assert.doesNotMatch(html({ ...edge, ...typing, ...corners }), /外側端|touch-assist-guard/);
   assert.doesNotMatch(html(corners), /外側端|打鍵/);
   assert.equal((html(corners).match(/<select/g) ?? []).length, 4);
   assert.equal((html(corners, { cornerTopInnerAction: 1 }).match(/class="touch-assist-corner"/g) ?? []).length, 2);
   assert.equal(panel(capabilities({ 33: [30, 200], 34: 80 })), null);
 });
 
-test("editing a corner preserves other settings, then reset explicitly restores all 12 defaults", () => {
-  const values = { 16: 0, 17: 125, 18: 95, 19: 40, 20: 300, 21: 550, 22: 1, 23: 100, 24: 1, 25: 2, 26: 3, 27: 4 };
+test("editing a corner preserves other settings, then reset restores supported defaults only", () => {
+  const values = { 16: 0, 17: 125, 18: 95, 19: 40, 20: 300, 24: 1, 25: 2, 26: 3, 27: 4 };
   let current = snapshot(values).applied.touchAssist;
   const view = () => panel(allFeatures, current, next => { current = next; });
   assert.equal(validateTrackpadSettings({ ...defaultTrackpadSettings(), touchAssist: current }, allFeatures), null);
@@ -186,13 +185,13 @@ test("editing a corner preserves other settings, then reset explicitly restores 
   controls(view(), "select")[2].onChange({ target: { value: "0" } });
   assert.deepEqual(apply(current), { ...values, 26: 0 });
   controls(view(), "button")[0].onClick();
-  assert.deepEqual(apply(current), { 16: 1, 17: 0, 18: 0, 19: 0, 20: 0, 21: 0, 22: 0, 23: 0, 24: 0, 25: 0, 26: 0, 27: 0 });
+  assert.deepEqual(apply(current), { 16: 1, 17: 0, 18: 0, 19: 0, 20: 0, 24: 0, 25: 0, 26: 0, 27: 0 });
   assert.equal(controls(view(), "button")[0].disabled, true);
 });
 
 test("reset and restore cannot invent features on a partially supported keyboard", () => {
   assert.deepEqual(apply(defaultTouchAssistSettings(capabilities(typing).touchAssist)), { 20: 0 });
-  assert.deepEqual(apply(defaultTouchAssistSettings(capabilities(edge).touchAssist)), { 21: 0, 22: 0, 23: 0 });
+  assert.deepEqual(apply(snapshot({ 20: 250, 21: 550, 22: 1, 23: 100 }).applied.touchAssist), { 20: 250 });
   assert.deepEqual(apply(defaultTouchAssistSettings(capabilities(corners).touchAssist)), { 24: 0, 25: 0, 26: 0, 27: 0 });
   const check = (touchAssist, caps = allFeatures) => validateTrackpadSettings({ ...defaultTrackpadSettings(), touchAssist }, caps);
   assert.ok(check({ edgeTypingGuardDisabled: false }, capabilities(typing)));
@@ -201,4 +200,22 @@ test("reset and restore cannot invent features on a partially supported keyboard
       { edgeTypingGuardDisabled: 1 }, { cornerBottomOuterAction: 5 }, { cornerBottomInnerAction: -1 }]) {
     assert.ok(check(invalid), JSON.stringify(invalid));
   }
+});
+
+test("profile guard duration uses the declared default, not an off switch, and can reset to zero", () => {
+  const caps = capabilities(typing);
+  let current = { typingGuardMs: 0 };
+  const view = () => panel(caps, current, next => { current = next; });
+  const slider = () => controls(view(), "input")[0];
+  assert.equal(slider()["aria-valuetext"], "300 ms（既定）");
+  assert.equal(slider().min, 50);
+  assert.doesNotMatch(renderToStaticMarkup(view()), /オフ|外側端/);
+  for (const valueAsNumber of [50, 350, 1000]) {
+    slider().onChange({ target: { valueAsNumber } });
+    assert.deepEqual(apply(current), { 20: valueAsNumber });
+  }
+  controls(view(), "button")[0].onClick();
+  assert.deepEqual(apply(current), { 20: 0 });
+  assert.equal(controls(panel(capabilities({ 30: [50, 1000] })), "input")[0]["aria-valuetext"], "オフ");
+  assert.throws(() => capabilities({ ...typing, 37: 1100 }), /既定時間/);
 });

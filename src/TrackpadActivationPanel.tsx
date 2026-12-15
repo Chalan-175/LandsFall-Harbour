@@ -5,7 +5,8 @@ import { MetaError } from "@zmkfirmware/zmk-studio-ts-client";
 import { ErrorConditions } from "@zmkfirmware/zmk-studio-ts-client/meta";
 import type { StudioRpcCall } from "./studioRpc";
 import { ACTIVATION_SUBSYSTEM, decodeActivationReply, encodeActivationRequest,
-  equalActivationPolicies, readPeripheralConnection, validateActivationPolicy, sideStateLabel } from "./trackpadActivationProtocol";
+  equalActivationPolicies, layerGuarded, readPeripheralConnection, setActivationLayer, setLayerGuard,
+  validateActivationPolicy, sideStateLabel } from "./trackpadActivationProtocol";
 import type { ActivationCapabilities, ActivationOperation, ActivationPolicy, ActivationSnapshot, PeripheralConnection } from "./trackpadActivationProtocol";
 
 type Props = { callRpc: StudioRpcCall | null; studioUnlocked: boolean | null; active?: boolean;
@@ -16,6 +17,13 @@ const errors: Record<number, string> = {
   3: "指定したレイヤーまたは使用側が無効です。設定を再確認してください。",
   4: "選択した側のICを使用できません。状態を確認してください。", 8: "保存に失敗しました。保存済み設定は変更されていません。",
 };
+
+function checkSnapshot(snapshot: ActivationSnapshot, caps: ActivationCapabilities) {
+  for (const policy of [snapshot.saved, snapshot.applied]) {
+    const issue = validateActivationPolicy(policy, caps);
+    if (issue) throw new Error(issue);
+  }
+}
 
 export default function TrackpadActivationPanel({ callRpc, studioUnlocked, active = true, layers, onAppliedPolicyChange, onPeripheralConnectionChange }: Props) {
   const [caps, setCaps] = useState<ActivationCapabilities | null>(null);
@@ -66,6 +74,7 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
         const initial = await request(callRpc, subsystem.index, "getSettings");
         if (generation.current !== current) return;
         if (initial.kind !== "snapshot") throw new Error("使用設定を取得できませんでした。");
+        checkSnapshot(initial.snapshot, reply.capabilities);
         setCaps(reply.capabilities); setIndex(subsystem.index); setSnapshot(initial.snapshot); setDraft(initial.snapshot.applied);
         onPeripheralConnectionChange?.(readPeripheralConnection(reply.capabilities, initial.snapshot));
         setStatus("使用設定を読み込みました。");
@@ -89,12 +98,11 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
       void request(callRpc, index, "getSettings").then((reply) => {
         if (generation.current !== current) return;
         if (reply.kind === "snapshot") {
+          checkSnapshot(reply.snapshot, caps);
           if (snapshot && snapshot.revision !== reply.snapshot.revision) setNeedsRefresh(true);
           setSnapshot(reply.snapshot);
           onPeripheralConnectionChange?.(readPeripheralConnection(caps, reply.snapshot));
-        } else if (caps.apiVersion === 3) {
-          onPeripheralConnectionChange?.({ status: "unavailable" });
-        }
+        } else throw new Error("使用設定を再確認できませんでした。");
       }).catch(() => {
         if (generation.current === current) {
           if (caps.apiVersion === 3) onPeripheralConnectionChange?.({ status: "unavailable" });
@@ -106,25 +114,34 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
   }, [callRpc, index, caps, snapshot?.revision, onPeripheralConnectionChange]);
 
   async function run(operation: Exclude<ActivationOperation, "getCapabilities">) {
-    if (!callRpc || index === null || !snapshot || !draft || operationLock.current) return false;
+    if (!callRpc || index === null || !caps || !snapshot || !draft || operationLock.current) return false;
     const current = generation.current;
     operationLock.current = true; setBusy(operation);
     try {
+      let currentCaps = caps;
       // Reload capabilities too, so changed layer availability cannot stay stale.
       if (operation === "getSettings") {
         const reply = await request(callRpc, index, "getCapabilities");
         if (generation.current !== current) return false;
         if (reply.kind !== "capabilities" || ![2, 3].includes(reply.capabilities.apiVersion) || reply.capabilities.schemaVersion !== 2) throw new Error("対応版を確認できませんでした。");
-        setCaps(reply.capabilities);
+        currentCaps = reply.capabilities;
       }
       const reply = await request(callRpc, index, operation, operation === "applyTemporary" ? draft : undefined, snapshot.revision);
       if (generation.current !== current) return false;
       if (reply.kind === "error") {
-        if (reply.snapshot) setSnapshot(reply.snapshot);
+        if (reply.snapshot) { checkSnapshot(reply.snapshot, currentCaps); setSnapshot(reply.snapshot); }
         if (reply.code === 2) setNeedsRefresh(true);
         setStatus(errors[reply.code] ?? "使用設定の操作に失敗しました。"); return false;
       }
       if (reply.kind !== "snapshot") throw new Error("設定状態ではない応答が返りました。");
+      checkSnapshot(reply.snapshot, currentCaps);
+      if ((operation === "applyTemporary" && !equalActivationPolicies(reply.snapshot.applied, draft)) ||
+          (operation === "save" && (reply.snapshot.temporary || !equalActivationPolicies(reply.snapshot.saved, draft) ||
+            !equalActivationPolicies(reply.snapshot.applied, draft))) ||
+          (operation === "restoreSaved" && (reply.snapshot.temporary || !equalActivationPolicies(reply.snapshot.saved, reply.snapshot.applied)))) {
+        throw new Error("指定した使用設定の反映を確認できませんでした。");
+      }
+      setCaps(currentCaps);
       setSnapshot(reply.snapshot);
       setDraft(previous => {
         if (operation === "applyTemporary" && previous !== draft) return previous;
@@ -151,7 +168,7 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
   const namedIds = new Set(layers?.map((layer) => layer.id) ?? []);
   const missingLayers = caps?.selectableLayerIds.some((id) => !namedIds.has(id)) ?? false;
   const writable = !!caps && !!snapshot && !!draft && layers !== null && !missingLayers && studioUnlocked === true && !busy && !needsRefresh;
-  const canSave = writable && !dirty && snapshot?.temporary === true;
+  const canSave = writable && !validation && !dirty && snapshot?.temporary === true;
   const canDiscard = !!snapshot && !busy && (snapshot.temporary ? writable : dirty && !needsRefresh);
   const discard = async () => {
     if (!snapshot || operationLock.current || !canDiscard) return false;
@@ -166,11 +183,17 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
     label: "トラックパッドの有効レイヤー", dirty: dirty || snapshot?.temporary === true,
     canSave, canDiscard, save: () => run("save"), discard,
   });
-  const display = (policy: ActivationPolicy) => `${["無効", "左", "右", "両方"][policy.sideMask]} / ` + (policy.layerIds.length ? policy.layerIds.map((id) => `${id} (${layers?.find((layer) => layer.id === id)?.name || "名称未取得"})`).join("、") : "対象なし（常時無効）");
+  const display = (policy: ActivationPolicy) => {
+    const names = policy.layerIds.map(id => {
+      const name = layers?.find(layer => layer.id === id)?.name || "名称未取得";
+      return `${id} (${name})${layerGuarded(policy, id) ? "・打鍵ガードあり" : ""}`;
+    });
+    return `${["無効", "左", "右", "両方"][policy.sideMask]} / ${names.join("、") || "対象なし（常時無効）"}`;
+  };
 
   return <section className="panel trackpad-activation-panel" aria-label="使用側・有効レイヤー">
     <ScrollRegion>
-    <p className="keymap-help">指定レイヤーが1つでも有効なら使用できます。操作感は全接続先・全対象レイヤーで共通です。</p>
+    <p className="keymap-help">トラックパッドを使う側とレイヤーは、すべての接続先で共通です。選んだレイヤーが1つでも有効なら使用できます。</p>
     <p className="settings-status" role="status">{status}</p>
     {snapshot && draft && caps && <>
       <div className="settings-device-state">
@@ -178,7 +201,10 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
         <span><strong>適用中:</strong> {display(snapshot.applied)}</span>
         <span><strong>編集状態:</strong> {dirty ? "未適用の編集あり" : snapshot.temporary ? "一時適用中（未保存）" : "保存値を適用中"}</span>
         <span><strong>対象レイヤー:</strong> {snapshot.requestedEnabled ? "有効" : "無効"}</span>
-
+        {caps.supportsTypingGuard && !needsRefresh && !!snapshot.typingGuardPhase &&
+          <span className="activation-phase"><strong>打鍵ガード（取得時）:</strong> {snapshot.typingGuardPhase === 1
+            ? "省電力モード（LP2）を要求中"
+            : snapshot.typingGuardPhase === 2 ? "すべての指が離れたことを確認中" : "状態未確認"}</span>}
       </div>
       <fieldset className="settings-side-selector" disabled={!formWritable}>
         <legend>トラックパッドを使用する側</legend>
@@ -196,17 +222,31 @@ export default function TrackpadActivationPanel({ callRpc, studioUnlocked, activ
         })}
         <p className="keymap-help">{caps?.apiVersion === 3 ? "セントラル側は使用対象に固定されています。反対側を選ぶと両側を使用できます。有効レイヤー外では入力を停止します。" : "両方を選ぶと両側を使用できます。両方解除すると常時Suspendです。"} 操作感は左右共通です。</p>
       </fieldset>
-      <fieldset disabled={!formWritable}>
-        <legend>有効化対象</legend>
+      <fieldset className="activation-layers" disabled={!formWritable}>
+        <legend>有効レイヤー{caps.supportsTypingGuard && "と打鍵ガード"}</legend>
+        {caps.supportsTypingGuard && <div className="activation-help">
+          <p>文字入力と併用するレイヤーでは「打鍵ガード」をオンにできます。最後の打鍵から一定時間は省電力状態になり、その後、すべての指を離すと操作を再開できます。</p>
+          <p>レイヤー0はベースが1でも有効です。複数の対象レイヤーが有効なときは、最上位の設定が優先されます。ガード時間は「操作感」で接続先ごとに変更できます。</p>
+        </div>}
         {layers?.map((layer) => {
           const protectedLayer = caps.protectedLayerIds.includes(layer.id);
           const selectable = caps.selectableLayerIds.includes(layer.id) && !protectedLayer;
-          return <label className="settings-check" key={layer.id}>
-            <input type="checkbox" disabled={!selectable} checked={draft.layerIds.includes(layer.id)}
-              onChange={(event) => setDraft({ ...draft, layerIds: event.target.checked
-                ? [...draft.layerIds, layer.id].sort((a, b) => a - b) : draft.layerIds.filter((id) => id !== layer.id) })} />
-            {layer.id}: {layer.name || `レイヤー ${layer.id}`} {protectedLayer ? "（ベース用途のため選択不可）" : !selectable ? "（選択不可）" : ""}
-          </label>;
+          const enabled = draft.layerIds.includes(layer.id);
+          const name = `${layer.id}: ${layer.name || `レイヤー ${layer.id}`}`;
+          return <div key={layer.id} className="activation-row">
+            <label className="settings-check">
+              <input type="checkbox" disabled={!selectable} checked={enabled}
+                onChange={event => setDraft(setActivationLayer(draft, layer.id, event.target.checked))} />
+              {name}{protectedLayer ? "（このファームウェアでは選択不可）" : !selectable ? "（選択不可）" : ""}
+            </label>
+            {caps.supportsTypingGuard && selectable &&
+              <label className="settings-check activation-guard">
+                <input type="checkbox" disabled={!enabled} aria-label={`${name} の打鍵ガード`}
+                  checked={layerGuarded(draft, layer.id)}
+                  onChange={event => setDraft(setLayerGuard(draft, layer.id, event.target.checked))} />
+                打鍵ガード
+              </label>}
+          </div>;
         })}
       </fieldset>
       {layers === null && <p className="notice">キーマップのレイヤー一覧を取得すると編集できます。</p>}

@@ -4,14 +4,10 @@ import type { NumericRange, TrackpadCapabilities, TrackpadSettings } from "./tra
 import { CORNER_ACTIONS, defaultTouchAssistSettings, equalTouchAssistSettings } from "./touchAssist";
 import type { TouchAssistCapabilities, TouchAssistFlagKey, TouchAssistNumberKey, TouchAssistSettings } from "./touchAssist";
 
-/** Both pads with the outer-edge guard strip and the assigned corners, to scale. */
+/** Both pads with assigned corners, to scale. */
 function PadDiagram({ settings, caps }: { settings: TouchAssistSettings; caps: TouchAssistCapabilities }) {
   const W = 97.5, H = 64, gap = 14;
-  const showEdge = !!caps.edgeTypingGuardMs && !!caps.edgeGuardWidthTenthMm;
-  const showCorners = caps.cornerActionCount > 1 && caps.cornerSizeTenthMm > 0;
-  if (!showEdge && !showCorners) return null;
-  const guard = !showEdge || settings.edgeTypingGuardDisabled ? 0
-    : (settings.edgeGuardWidthTenthMm || caps.edgeGuardWidthDefault) / 10;
+  if (caps.cornerActionCount <= 1 || !caps.cornerSizeTenthMm) return null;
   const corner = caps.cornerSizeTenthMm / 10;
   const corners: [TouchAssistNumberKey, boolean, number][] = [
     ["cornerTopOuterAction", true, 0], ["cornerTopInnerAction", false, 0],
@@ -26,8 +22,7 @@ function PadDiagram({ settings, caps }: { settings: TouchAssistSettings; caps: T
           return (
             <g key={pad}>
               <rect className="touch-assist-pad" x={x0} y={0} width={W} height={H} rx={3} />
-              {guard > 0 && <rect className="touch-assist-guard" x={pad ? x0 + W - guard : x0} y={0} width={guard} height={H} />}
-              {showCorners && corners.map(([name, outer, y]) => settings[name]
+              {corners.map(([name, outer, y]) => settings[name]
                 ? <rect key={name} className="touch-assist-corner" x={cornerX(outer)} y={y} width={corner} height={corner} /> : null)}
               <text x={x0 + W / 2} y={H / 2} textAnchor="middle">{pad ? "右" : "左"}</text>
             </g>
@@ -35,8 +30,7 @@ function PadDiagram({ settings, caps }: { settings: TouchAssistSettings; caps: T
         })}
       </svg>
       <figcaption>
-        {showEdge && <span><span className="touch-assist-key touch-assist-key-guard" />{guard ? "塗り: 外側端の打鍵中ガード" : "外側端の打鍵中ガード: オフ"}</span>}
-        {showCorners && <span><span className="touch-assist-key touch-assist-key-corner" />破線の枠: 角タップを割り当てた角</span>}
+        <span className="touch-assist-key touch-assist-key-corner" />破線の枠: 角タップを割り当てた角
       </figcaption>
     </figure>
   );
@@ -102,17 +96,11 @@ export default function TouchAssistPanel({ draft, capabilities, disabled, change
           {select("cornerBottomInnerAction", "下・内側の角")}
         </div>
       </>}
-      {slider("typingGuardMs", caps.typingGuardMs, 0, "打鍵ガード", "ms", 1, 50,
-        "打鍵後、この時間内に触れた指の操作を一時的に無視します。キー入力は止めません。", "オフ")}
-      {(caps.edgeTypingGuardMs?.max ?? 0) > 0 && <>
-        {check("edgeTypingGuardDisabled", "打鍵中に外側端へ触れた指を無視する")}
-        {!settings.edgeTypingGuardDisabled && <>
-          {slider("edgeTypingGuardMs", caps.edgeTypingGuardMs, caps.edgeTypingGuardDefault, "キーを押してから無視する時間", "ms", 1, 50,
-            "この時間内に外側端（左パッドの左端・右パッドの右端）に触れた指は、離すまで無視します。")}
-          {slider("edgeGuardWidthTenthMm", caps.edgeGuardWidthTenthMm, caps.edgeGuardWidthDefault, "外側端の帯の幅", "mm", 10, 5,
-            "左パッドの左端・右パッドの右端からの幅です。")}
-        </>}
-      </>}
+      {caps.typingGuardDefaultMs
+        ? slider("typingGuardMs", caps.typingGuardMs, caps.typingGuardDefaultMs, "打鍵ガードの時間", "ms", 1, 50,
+            "「有効レイヤー」で打鍵ガードをオンにしたレイヤーに適用します。最後の打鍵からこの時間が過ぎ、すべての指が離れると操作できます。")
+        : slider("typingGuardMs", caps.typingGuardMs, 0, "打鍵ガード", "ms", 1, 50,
+            "打鍵後、この時間内に触れた指の操作を一時的に無視します。キー入力は止めません。", "オフ")}
       {caps.supportsCursorInertia && check("cursorInertiaDisabled", "1本指で動かして離したとき、カーソルを慣性で進める")}
       {caps.supportsCursorInertia && !settings.cursorInertiaDisabled && <>
         {slider("cursorInertiaStrengthPercent", caps.cursorInertiaStrengthPercent, caps.cursorInertiaStrengthDefault,

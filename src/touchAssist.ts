@@ -1,6 +1,6 @@
-// Touch assists of the trackpad profile: corner taps, typing guards, precision pointing and cursor inertia.
+// Touch assists of the trackpad profile: corner taps, typing guard duration, precision pointing and cursor inertia.
 // Carried natively in landsfall.trackpad.Settings (16-27) and
-// Capabilities (24-36); firmware without them omits the capabilities
+// Capabilities (24-30, 35-37); firmware without them omits the capabilities
 // and the controls stay hidden. Numbers: 0 selects the firmware default.
 // Optional fields: omission preserves the device value; 0 and false are explicit writes.
 import type { NumericRange } from "./trackpadSettingsProtocol";
@@ -8,13 +8,12 @@ import type { NumericRange } from "./trackpadSettingsProtocol";
 const NUMBERS = [
   ["cursorInertiaStrengthPercent", 17], ["cursorInertiaDecayPercent", 18],
   ["precisionSpeedPercent", 19],
-  ["typingGuardMs", 20], ["edgeTypingGuardMs", 21], ["edgeGuardWidthTenthMm", 23],
+  ["typingGuardMs", 20], // 21–23 were experimental edge guards; never send them.
   ["cornerTopOuterAction", 24], ["cornerTopInnerAction", 25],
   ["cornerBottomOuterAction", 26], ["cornerBottomInnerAction", 27],
 ] as const;
 const FLAGS = [
   ["cursorInertiaDisabled", 16],
-  ["edgeTypingGuardDisabled", 22],
 ] as const;
 
 export type TouchAssistNumberKey = typeof NUMBERS[number][0];
@@ -29,10 +28,7 @@ export type TouchAssistCapabilities = {
   cursorInertiaDecayDefault: number;
   precisionSpeedPercent: NumericRange | null;
   typingGuardMs: NumericRange | null;
-  edgeTypingGuardMs: NumericRange | null;
-  edgeTypingGuardDefault: number;
-  edgeGuardWidthTenthMm: NumericRange | null;
-  edgeGuardWidthDefault: number;
+  typingGuardDefaultMs: number;
   cornerActionCount: number;
   cornerSizeTenthMm: number;
 };
@@ -42,7 +38,6 @@ export function defaultTouchAssistSettings(caps: TouchAssistCapabilities): Touch
   const value: TouchAssistSettings = {};
   if (caps.supportsCursorInertia) value.cursorInertiaDisabled = true;
   for (const [name] of RANGED) if (caps[name]) value[name] = 0;
-  if (caps.edgeTypingGuardMs) value.edgeTypingGuardDisabled = false;
   if (caps.cornerActionCount > 1) for (const [name] of CORNERS) value[name] = 0;
   return value;
 }
@@ -78,15 +73,17 @@ export function equalTouchAssistSettings(a: TouchAssistSettings | undefined, b: 
 export function decodeTouchAssistCapabilities(num: (field: number) => number,
                                               range: (field: number) => NumericRange | null): TouchAssistCapabilities | undefined {
   const supportsCursorInertia = num(24) !== 0;
-  const edgeTypingGuardMs = range(31);
+  // #37 distinguishes the per-profile delay from older experimental firmware
+  // where a zero value switched the entire guard off.
+  const typingGuardMs = range(30), typingGuardDefaultMs = num(37);
+  if (typingGuardDefaultMs && (!typingGuardMs || typingGuardDefaultMs < typingGuardMs.min ||
+      typingGuardDefaultMs > typingGuardMs.max)) throw new Error("打鍵ガードの既定時間が不正です。");
   const caps = {
     supportsCursorInertia,
     cursorInertiaStrengthPercent: supportsCursorInertia ? range(25) : null, cursorInertiaStrengthDefault: num(26),
     cursorInertiaDecayPercent: supportsCursorInertia ? range(27) : null, cursorInertiaDecayDefault: num(28),
     precisionSpeedPercent: range(29),
-    typingGuardMs: range(30),
-    edgeTypingGuardMs, edgeTypingGuardDefault: num(32),
-    edgeGuardWidthTenthMm: edgeTypingGuardMs ? range(33) : null, edgeGuardWidthDefault: num(34),
+    typingGuardMs, typingGuardDefaultMs,
     cornerActionCount: num(35), cornerSizeTenthMm: num(36),
   };
   return Object.keys(defaultTouchAssistSettings(caps)).length > 0 ? caps : undefined;
@@ -100,8 +97,6 @@ const RANGED: [TouchAssistNumberKey & RangeKey, string][] = [
   ["cursorInertiaDecayPercent", "カーソル慣性の伸び"],
   ["precisionSpeedPercent", "指を足したときのカーソル速度"],
   ["typingGuardMs", "打鍵ガード"],
-  ["edgeTypingGuardMs", "外側端の打鍵中ガードの時間"],
-  ["edgeGuardWidthTenthMm", "外側端の帯の幅"],
 ];
 const CORNERS: [TouchAssistNumberKey, string][] = [
   ["cornerTopOuterAction", "上・外側の角"], ["cornerTopInnerAction", "上・内側の角"],

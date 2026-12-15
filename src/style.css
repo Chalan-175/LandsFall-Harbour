@@ -231,6 +231,26 @@ button.binding[aria-pressed="true"] {
 .trackpad-activation-panel legend { color: #a9c2f1; padding: 0 7px; font-size: 13px; font-weight: 700; }
 .trackpad-activation-panel fieldset:disabled { opacity: .64; }
 .trackpad-activation-panel .settings-check { overflow-wrap: anywhere; }
+.trackpad-activation-panel .keymap-help, .trackpad-activation-panel .settings-device-state,
+.activation-help { font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; color: #b0b6c0; }
+.trackpad-activation-panel fieldset.activation-layers {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 0 24px;
+}
+.activation-help { grid-column: 1 / -1; margin: 0 0 12px; }
+.activation-help p { margin: 4px 0; }
+.activation-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px;
+  border-top: 1px solid #34363b; font-size: 13px; padding: 0 8px; }
+.activation-row:has(input:checked), .activation-row:focus-within { background: #6495ed12; }
+.activation-phase { color: #b7cdfa; }
+.activation-row .settings-check { min-height: 44px; cursor: pointer; }
+.activation-row input { margin: 0; flex: none; }
+.activation-row label:has(input:disabled) { color: #aaa; cursor: default; }
+.activation-guard { color: #b7cdfa; font-size: 12px; }
+@media (max-width: 400px) {
+  .trackpad-activation-panel fieldset { padding: 12px; }
+  .activation-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .activation-guard { padding-left: 25px; }
+}
 .trackpad-activation-panel input:focus-visible { outline: 2px solid #a6c4f8; outline-offset: 2px; }
 
 /* App shell: only the current workspace content scrolls. */
@@ -438,14 +458,13 @@ button.binding[aria-pressed="true"], button.physical-key[aria-pressed="true"] { 
 .workspace-heading { padding-right: 64px; }
 .connect-button { width: auto; min-width: 150px; justify-content: center; margin-top: 24px; }
 .touch-assist-pads { margin: 8px 0; }
+.trackpad-settings-grid .settings-range-control small { font-size: 12px; color: #b0b6c0; }
 .touch-assist-pads svg { display: block; width: 100%; max-width: 520px; }
 .touch-assist-pads text { font-size: 6px; fill: #999; }
 .touch-assist-pad { fill: none; stroke: #777; stroke-width: 0.6; }
-.touch-assist-guard { fill: #5aa9e6; opacity: 0.45; }
 .touch-assist-corner { fill: none; stroke: #d07fd0; stroke-width: 1.2; stroke-dasharray: 2 1.2; }
-.touch-assist-pads figcaption { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; }
+.touch-assist-pads figcaption { margin-top: 6px; font-size: 12px; }
 .touch-assist-key { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: middle; box-sizing: border-box; }
-.touch-assist-key-guard { background: #5aa9e6; }
 .touch-assist-key-corner { border: 1.5px dashed #d07fd0; }
 .touch-assist-corners { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 8px 0 14px; }
 @media (prefers-reduced-motion: reduce) { .exit-settings-label { transition: none; } }
