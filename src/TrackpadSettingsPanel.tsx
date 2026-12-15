@@ -1,4 +1,5 @@
 import { useAutoApply, useSettingsEdit } from "./settingsEdits";
+import TrackpadFileTools from "./TrackpadFileTools";
 import ScrollRegion from "./ScrollRegion";
 import { sideStateLabel } from "./trackpadActivationProtocol";
 import { useEffect, useRef, useState } from "react";
@@ -271,6 +272,10 @@ export default function TrackpadSettingsPanel({ callRpc, studioUnlocked, active 
               onClick={() => { setDraft({ ...snapshot.runtimeSettings }); setOperationMessage("実際に適用中の値をフォームにコピーしました。"); }}>
               使用中の値をコピー
             </button>
+            {callRpc && capabilities && snapshot.profileId === profileId &&
+              <TrackpadFileTools callRpc={callRpc} snapshot={snapshot} caps={capabilities}
+                disabled={!active || !formWritable || foregroundBusy} dirty={localDirty || snapshot.temporary}
+                replace={(next) => { setDraft(next); setOperationMessage(null); }} />}
           </div>
           <p className="keymap-help">BT1はファームウェアのスロット0、BT2はスロット1に対応します。未接続のスロットにも保存でき、スロットの再ペアリング後も設定を保持します。</p>
           <div className="settings-device-state" aria-label="デバイス設定状態">

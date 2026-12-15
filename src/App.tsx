@@ -39,6 +39,8 @@ import { createStudioRpcCall, StudioRpcTimeoutError } from "./studioRpc";
 import type { StudioRpcCall } from "./studioRpc";
 import { buildKeymapFile, downloadKeymapFile, keymapImportChanges, keymapImportNotes, keymapImportSummary,
   pickKeymapFile, planKeymapImport, type KeymapImportPlan } from "./keymapFile";
+import SettingsBackupButton from "./SettingsBackupButton";
+import { keymapFromBackup } from "./settingsBackup";
 
 type Session = {
   close: () => Promise<void>;
@@ -981,7 +983,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     try {
       const file = await pickKeymapFile();
       if (file === null || !currentImport(session, request)) return;
-      const plan = planKeymapImport(file, keymap.data, behaviorDetails, behaviorNames,
+      const plan = planKeymapImport(keymapFromBackup(file), keymap.data, behaviorDetails, behaviorNames,
         { parameters, validBinding, equalBinding });
       if (!keymapImportChanges(plan)) {
         setKeymapFileMessage(keymapImportSummary(plan));
@@ -1207,6 +1209,11 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
             <a href={target} aria-current={(target === "#/keymap" ? route === "#/keymap" || route === "#/keyboard/default-layer" : target === "#/trackpad/feel" ? route.startsWith("#/trackpad/") : target === "#/setup/keys" ? route.startsWith("#/setup/") : route === target) ? "page" : undefined}
               onClick={(event) => { event.preventDefault(); navigate(target); }}><MaterialIcon name={icon} className="nav-icon" /><span>{label}</span>{target === "#/setup/keys" && atiError && <span className="ati-badge" role="img" aria-label="トラックパッドセンサーエラーあり"><MaterialIcon name="warning" /></span>}</a>
           </div>)}
+          <SettingsBackupButton callRpc={deviceName ? connection.current?.call ?? null : null} device={deviceName}
+            disabledReason={!canWriteKeymap || trialBusy || trialSuppressed ? "キーマップと接続状態を確認してから書き出せます。"
+              : unsaved || pendingCount || layerRename ? "キーマップの変更を保存または破棄してください。" : null}
+            currentSession={call => connection.current?.call === call && !keymapOperation.current}
+            buildKeymap={data => buildKeymapFile(data, behaviorDetails, behaviorNames, deviceName)} />
           <p className="nav-caption">LANDSFALL HARBOUR<br />EARLY ACCESS · 0.1</p>
         </nav>
         <main ref={workspace} className="workspace" aria-busy={navigating} inert={menuOpen}>

@@ -282,6 +282,8 @@ body { overflow: hidden; }
 .app-navigation a:hover { color: #eee; background: #24262a; }
 .app-navigation a[aria-current="page"] { color: #b7cdfa; border-color: #45618e; background: #6495ed18; }
 .nav-group-label { margin: 30px 16px 10px; font-size: 10px; color: #999; }
+.settings-backup { margin: 14px 8px 0; }
+.settings-backup .keymap-help { margin: 6px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 .nav-caption { margin: 36px 16px 0; color: #777; font-size: 9px; line-height: 1.9; letter-spacing: .12em; }
 main.workspace { display: flex; flex-direction: column; flex: 1; width: 0; max-width: none; min-width: 0; min-height: 0; padding: 24px; margin: 0; }
 .screen, .tab-content { height: 100%; min-height: 0; min-width: 0; }
