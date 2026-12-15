@@ -96,7 +96,7 @@ export default function TouchAssistPanel({ draft, capabilities, disabled, change
           {select("cornerBottomInnerAction", "下・内側の角")}
         </div>
       </>}
-      {caps.typingGuardDefaultMs
+      {caps.sharedGuardOptions ? <p className="keymap-help">打鍵ガードの共通設定は「有効レイヤー」で変更できます。</p> : caps.typingGuardDefaultMs
         ? slider("typingGuardMs", caps.typingGuardMs, caps.typingGuardDefaultMs, "打鍵ガードの時間", "ms", 1, 50,
             "「有効レイヤー」で打鍵ガードをオンにしたレイヤーに適用します。ガードの待ち時間が過ぎ、すべての指が離れると操作できます。")
         : slider("typingGuardMs", caps.typingGuardMs, 0, "打鍵ガード", "ms", 1, 50,

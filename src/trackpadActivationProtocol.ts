@@ -9,6 +9,8 @@ export const ACTIVATION_SUBSYSTEM = "landsfall__trackpad_activation";
 export type ActivationPolicy = {
   schemaVersion: number; layerIds: number[]; sideMask: number;
   typingGuardLayerMask?: number;
+  guardDelayMs?: number;
+  excludeThumbs?: boolean;
 };
 export type ActivationCapabilities = {
   apiVersion: number; schemaVersion: number; selectableLayerIds: number[]; protectedLayerIds: number[]; centralSideMask?: number; requiredSideMask?: number;
@@ -103,7 +105,11 @@ function validLayerIds(layerIds: number[]): boolean {
   return layerIds.every(validId) && new Set(layerIds).size === layerIds.length;
 }
 
-function validGuardMask({ layerIds, typingGuardLayerMask: mask }: ActivationPolicy): boolean {
+function validGuardMask({ layerIds, typingGuardLayerMask: mask, guardDelayMs, excludeThumbs }: ActivationPolicy): boolean {
+  if (guardDelayMs !== undefined || excludeThumbs !== undefined) {
+    if (mask === undefined || typeof excludeThumbs !== "boolean" || guardDelayMs === undefined ||
+        !Number.isInteger(guardDelayMs) || guardDelayMs < 50 || guardDelayMs > 1000) return false;
+  }
   if (mask === undefined) return true;
   const enabled = layerIds.reduce((bits, id) => bits | (1 << id), 0);
   return Number.isInteger(mask) && mask >= 0 && mask <= 0xffffffff && (mask & ~enabled) === 0;
@@ -132,7 +138,12 @@ function policy(bytes: Uint8Array): ActivationPolicy {
   if (mask !== undefined && (typeof mask !== "number" || record.get(4)?.length !== 1)) {
     throw new Error("打鍵ガードの設定が不正です。");
   }
-  const result = { schemaVersion: num(record, 1), layerIds: ids(record, 2), sideMask: num(record, 3),
+  const shared = record.has(5) || record.has(6);
+  const thumbs = value(record, 6);
+  if (shared && (record.get(5)?.length !== 1 || record.get(6)?.length !== 1 ||
+      (thumbs !== 0 && thumbs !== 1))) throw new Error("打鍵ガードの共通設定が不正です。");
+  const result = { ...(shared ? { guardDelayMs: num(record, 5), excludeThumbs: thumbs === 1 } : {}),
+    schemaVersion: num(record, 1), layerIds: ids(record, 2), sideMask: num(record, 3),
     ...(mask === undefined ? {} : { typingGuardLayerMask: mask }) };
   if (result.schemaVersion !== 2 || result.sideMask > 3 || !validLayerIds(result.layerIds) || !validGuardMask(result)) {
     throw new Error("有効レイヤー設定の形式または版が不正です。");
@@ -172,6 +183,7 @@ export function validateActivationPolicy(policy: ActivationPolicy, caps: Activat
 }
 export function equalActivationPolicies(a: ActivationPolicy, b: ActivationPolicy): boolean {
   return a.schemaVersion === b.schemaVersion && a.sideMask === b.sideMask &&
+    a.guardDelayMs === b.guardDelayMs && a.excludeThumbs === b.excludeThumbs &&
     a.typingGuardLayerMask === b.typingGuardLayerMask && a.layerIds.length === b.layerIds.length &&
     a.layerIds.every((id) => b.layerIds.includes(id));
 }
@@ -186,6 +198,9 @@ export function encodeActivationRequest(operation: ActivationOperation, selected
     if (!Number.isInteger(selected.sideMask) || selected.sideMask < 0 || selected.sideMask > 3) throw new Error("使用側の指定が不正です。");
     inner.uint32(24).uint32(selected.sideMask);
     if (selected.typingGuardLayerMask !== undefined) inner.uint32(32).uint32(selected.typingGuardLayerMask);
+    if (selected.guardDelayMs !== undefined) {
+      inner.uint32(40).uint32(selected.guardDelayMs).uint32(48).bool(!!selected.excludeThumbs);
+    }
     body.uint32(10).bytes(inner.finish());
     if (revision === undefined) throw new Error("revision が必要です。");
     revisionField(body, 2, revision);
