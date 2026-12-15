@@ -1,12 +1,13 @@
-// Touch assists of the trackpad profile: cursor inertia.
-// Carried natively in landsfall.trackpad.Settings (16-18) and
-// Capabilities (24-28); firmware without them omits the capabilities
+// Touch assists of the trackpad profile: cursor inertia and precision pointing.
+// Carried natively in landsfall.trackpad.Settings (16-19) and
+// Capabilities (24-29); firmware without them omits the capabilities
 // and the controls stay hidden. Numbers: 0 selects the firmware default.
 // Optional fields: omission preserves the device value; 0 and false are explicit writes.
 import type { NumericRange } from "./trackpadSettingsProtocol";
 
 const NUMBERS = [
   ["cursorInertiaStrengthPercent", 17], ["cursorInertiaDecayPercent", 18],
+  ["precisionSpeedPercent", 19],
 ] as const;
 const FLAGS = [
   ["cursorInertiaDisabled", 16],
@@ -22,6 +23,7 @@ export type TouchAssistCapabilities = {
   cursorInertiaStrengthDefault: number;
   cursorInertiaDecayPercent: NumericRange | null;
   cursorInertiaDecayDefault: number;
+  precisionSpeedPercent: NumericRange | null;
 };
 
 /** The reset action must never synthesize controls from a newer firmware. */
@@ -67,6 +69,7 @@ export function decodeTouchAssistCapabilities(num: (field: number) => number,
     supportsCursorInertia,
     cursorInertiaStrengthPercent: supportsCursorInertia ? range(25) : null, cursorInertiaStrengthDefault: num(26),
     cursorInertiaDecayPercent: supportsCursorInertia ? range(27) : null, cursorInertiaDecayDefault: num(28),
+    precisionSpeedPercent: range(29),
   };
   return Object.keys(defaultTouchAssistSettings(caps)).length > 0 ? caps : undefined;
 }
@@ -75,6 +78,7 @@ type RangeKey = { [K in keyof TouchAssistCapabilities]: TouchAssistCapabilities[
 const RANGED: [TouchAssistNumberKey & RangeKey, string][] = [
   ["cursorInertiaStrengthPercent", "カーソル慣性で進む距離"],
   ["cursorInertiaDecayPercent", "カーソル慣性の伸び"],
+  ["precisionSpeedPercent", "指を足したときのカーソル速度"],
 ];
 
 /** A message for the first invalid value, or null. */

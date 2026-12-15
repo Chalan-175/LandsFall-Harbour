@@ -120,3 +120,39 @@ test("reject invalid types, future fields, unsupported controls and invalid nonz
   assert.equal(check(inertiaDefaults), null);
   assert.equal(check({ cursorInertiaDecayPercent: 99 }), null);
 });
+
+const precision = { 29: [10, 90] };
+
+test("precision off is exactly one arrow step away from 10%, never a request for 5%", () => {
+  const caps = capabilities({ ...cursor, ...precision });
+  let current = { ...inertiaDefaults, precisionSpeedPercent: 0 };
+  const slider = () => controls(panel(caps, current, next => { current = next; }), "input").at(-1);
+  const move = sign => {
+    const { onChange, value, step } = slider();
+    onChange({ target: { valueAsNumber: value + sign * step } });
+  };
+  assert.equal(slider()["aria-valuetext"], "オフ");
+  move(1);
+  assert.equal(current.precisionSpeedPercent, 10);
+  move(1);
+  assert.equal(current.precisionSpeedPercent, 15);
+  move(-1);
+  move(-1);
+  assert.deepEqual(apply(current), { 16: 1, 17: 0, 18: 0, 19: 0 });
+  assert.equal(slider()["aria-valuetext"], "オフ");
+  const check = precisionSpeedPercent => validateTrackpadSettings({
+    ...defaultTrackpadSettings(), touchAssist: { precisionSpeedPercent },
+  }, caps);
+  for (const value of [0, 10, 90]) assert.equal(check(value), null);
+  for (const value of [5, 91, 10.5]) assert.ok(check(value));
+});
+
+test("precision is independent of cursor inertia capabilities and does not expose guard controls", () => {
+  const caps = capabilities(precision);
+  const html = renderToStaticMarkup(panel(caps, { precisionSpeedPercent: 70 }));
+  assert.match(html, /70 %/);
+  assert.doesNotMatch(html, /角タップ|打鍵|慣性/);
+  assert.deepEqual(apply(defaultTouchAssistSettings(caps.touchAssist)), { 19: 0 });
+  assert.doesNotMatch(renderToStaticMarkup(panel(capabilities(cursor), inertiaDefaults)), /指を足した|角タップ|打鍵/);
+  assert.deepEqual(apply(snapshot({ 19: 60 }).applied.touchAssist), { 19: 60 });
+});
