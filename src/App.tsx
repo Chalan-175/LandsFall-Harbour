@@ -21,6 +21,7 @@ import { SetLayerBindingResponse, SetLayerPropsResponse } from "@zmkfirmware/zmk
 import type { GetBehaviorDetailsResponse } from "@zmkfirmware/zmk-studio-ts-client/behaviors";
 import { ErrorConditions } from "@zmkfirmware/zmk-studio-ts-client/meta";
 import { LockState } from "@zmkfirmware/zmk-studio-ts-client/core";
+import { androidUsbAvailable, connectAndroidUsb } from "./androidUsb";
 import { connectSerial } from "./serialTransport";
 import BindingParameters from "./BindingParameters";
 import { bindingLabel, parameters, accepts, defaultParameter } from "./keymapPresentation";
@@ -121,7 +122,8 @@ function App() {
 
 function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof createSettingsRegistry> }) {
   const [deviceName, setDeviceName] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [connecting, setConnecting] = useState<"serial" | "webusb" | null>(null);
+  const isLoading = connecting !== null;
   const [isClosing, setIsClosing] = useState(false);
   const [closeFailed, setCloseFailed] = useState(false);
   const [studioUnlocked, setStudioUnlocked] = useState<boolean | null>(null);
@@ -632,13 +634,15 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     if (studioUnlocked && session && keymap.status !== "ready") void loadKeymap(session, true);
   }, [studioUnlocked]);
 
-  const connect = async () => {
-    if (isLoading || isClosing || closeFailed || connection.current) return;
+  const choosingDevice = useRef(false);
+  const connect = async (webUsb = false) => {
+    if (choosingDevice.current || isLoading || isClosing || closeFailed || connection.current) return;
+    choosingDevice.current = true;
     setError(null);
-    setIsLoading(true);
+    setConnecting(webUsb ? "webusb" : "serial");
     try {
       if (closingPromise.current) await closingPromise.current;
-      const transport = await connectSerial();
+      const transport = await (webUsb ? connectAndroidUsb() : connectSerial());
       const controller = new AbortController();
       const rpc = create_rpc_connection(transport, { signal: controller.signal });
       const queued = createStudioRpcCall(rpc, (description) => {
@@ -665,7 +669,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       const response = await session.call({ core: { getDeviceInfo: true } }, 5000, "デバイス情報取得");
       if (connection.current !== session) return;
       const name = response.core?.getDeviceInfo?.name;
-      if (!name) throw new Error("ZMK Studio のデバイス情報を取得できませんでした。");
+      if (!name || (webUsb && name !== "LandsFall")) throw new Error("ZMK Studio のデバイス情報を取得できませんでした。");
       setDeviceName(name);
       void session.call({ core: { getLockState: true } }, 5000, "Studio ロック状態取得")
         .then((lock) => {
@@ -708,7 +712,8 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       if (cause instanceof DOMException && cause.name === "NotFoundError") return;
       setError(cause instanceof Error ? cause.message : "接続できませんでした。");
     } finally {
-      setIsLoading(false);
+      choosingDevice.current = false;
+      setConnecting(null);
     }
   };
 
@@ -1031,8 +1036,9 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const atiError = ati.sides.some(side => side.error);
   const trackpadBlocked = enabledSideHasAtiError(activationMask, ati.sides.map(side => side.error));
 
-  const serialAvailable =
-    typeof navigator !== "undefined" && "serial" in navigator;
+  const nativeSerialAvailable = typeof navigator !== "undefined" && !!navigator.serial?.requestPort;
+  const webUsbAvailable = androidUsbAvailable();
+  const serialAvailable = nativeSerialAvailable || webUsbAvailable;
 
   function stageLayerName(layer: Keymap["layers"][number], value: string) {
     setNameDrafts(previous => {
@@ -1181,8 +1187,13 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
       {!deviceName && <main className="connection-gate" aria-label="接続案内">
         <h1>接続してください</h1>
         <p>USBケーブルでLandsFallのセントラル側を接続してください</p>
-        <button className="primary-button connect-button" type="button" disabled={!serialAvailable || isLoading || isClosing || closeFailed}
-          onClick={() => void connect()}>{isClosing ? "接続を終了中…" : isLoading ? "接続中…" : "USB で接続"}</button>
+        {(nativeSerialAvailable || !webUsbAvailable) && <button className="primary-button connect-button" type="button" disabled={!serialAvailable || isLoading || isClosing || closeFailed}
+          onClick={() => void connect()}>{isClosing ? "接続を終了中…" : connecting === "serial" ? "接続中…" : "USB で接続"}</button>}
+        {webUsbAvailable && <>
+          <p className="connection-gate-help">{nativeSerialAvailable ? "一覧に表示されない場合は、" : ""}Android 用の WebUSB 接続を試せます。</p>
+          <button className="secondary-button connect-button" type="button" disabled={isLoading || isClosing || closeFailed}
+            onClick={() => void connect(true)}>{connecting === "webusb" ? "WebUSB 接続中…" : "WebUSB で接続（試験版）"}</button>
+        </>}
       </main>}
       {deviceName && studioUnlocked === false && <StudioUnlockGuide />}
       {deviceName && studioUnlocked === null && <main className="connection-gate" role="status">Studio のロック状態を確認しています。</main>}
