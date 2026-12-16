@@ -46,3 +46,35 @@ test("both thumb cutouts resize from the mirrored row-three anchor", () => {
     assert.deepEqual(resizeRegion(region, values, (right ? left + width : left) / 100, top / 100), values);
   }
 });
+
+test("full gesture drafts fit the 128-byte Studio request limit, including legacy layer copies", async () => {
+  const payload = snapshot(6, new Uint8Array(64));
+  const { applied } = decodeGestureSettings(payload);
+  const draft = { ...applied, dragReleaseMs: 250, threeFingerAction: "swipe", disabledTaps: 0,
+    tipTapHold: 0, swipeTravelMm: 12, rotation: { sensitivity: 100, modes: [0, 0] } };
+  const writes = [];
+  const call = async request => {
+    const bytes = request.custom.call.payload;
+    assert.ok(bytes.length <= 128);
+    const reader = protobuf.Reader.create(bytes);
+    const fields = {};
+    while (reader.pos < reader.len) {
+      const tag = reader.uint32();
+      fields[tag >>> 3] = (tag & 7) === 2 ? reader.bytes() : reader.uint32();
+    }
+    writes.push(fields);
+    return { custom: { call: { payload: Uint8Array.of(...payload, 24, 42) } } };
+  };
+  await callGestureSettings(call, 1, 1, 41, draft, { ...draft, disabledTaps: 2 });
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][6], 1);
+  assert.equal(writes[0][11], undefined);
+  writes.length = 0;
+  draft.cornerActions[4][0] = 3;
+  await callGestureSettings(call, 1, 1, 41, draft);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0][11][8], 3);
+  assert.equal(writes[1][2], 42);
+  assert.equal(writes[1][6], 1);
+  assert.equal(writes[1][11], undefined);
+});

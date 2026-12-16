@@ -40,8 +40,11 @@ test("mouse buttons use Japanese names in dropdowns, previews and compact legend
 test("single taps expose one binding editor and the PTP warning only on supported layouts", async () => {
   const server = await createServer({ configFile: false, esbuild: { jsx: "automatic" },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } });
-  const { default: Panel } = await server.ssrLoadModule("/src/GestureSettingsPanel.tsx")
+  const { default: Panel, mouseTapOptions } = await server.ssrLoadModule("/src/GestureSettingsPanel.tsx")
     .finally(() => server.close());
+  assert.deepEqual(mouseTapOptions(86).map(option => option.label), ["タップホールド"]);
+  assert.deepEqual(mouseTapOptions(0), mouseTapOptions(86));
+  assert.equal(mouseTapOptions(82).length, 3);
   const { createElement } = await import("react");
   const render = (tipTapBindingCount, selected) => renderToStaticMarkup(createElement(Panel, {
     sources: [], sideMask: 1, showDiagram: true, showExtended: true, showRotation: true,

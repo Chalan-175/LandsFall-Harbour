@@ -1,6 +1,6 @@
 import GestureRegionEditor, { GestureRegionControls } from "./GestureRegionEditor";
 import WarningMessage from "./WarningMessage";
-import { isSingleTapGesture, cornerTapBindingCount, cornerTapForSwipe, legacyTipTapBindingCount, tipTapPositions, gestureDirectionName, gestureGroups, gesturePair, gesturePairName, gestureSettingsIndices, isPinchGesture, isRotationGesture, isTipTapGesture } from "./trackpadGestures";
+import { singleTapBindingCount, isSingleTapGesture, cornerTapBindingCount, cornerTapForSwipe, legacyTipTapBindingCount, tipTapPositions, gestureDirectionName, gestureGroups, gesturePair, gesturePairName, gestureSettingsIndices, isPinchGesture, isRotationGesture, isTipTapGesture } from "./trackpadGestures";
 import type { ReactNode } from "react";
 import type { PhysicalLayouts } from "@zmkfirmware/zmk-studio-ts-client/keymap";
 import { useEffect, useRef, useState } from "react";
@@ -14,6 +14,12 @@ import {
 import type { GestureSettings, GestureSnapshot } from "./gestureSettingsProtocol";
 
 import { CORNER_ACTIONS } from "./touchAssist";
+
+export function mouseTapOptions(bindingCount: number) {
+  // While the keymap is loading, avoid briefly exposing obsolete switches.
+  if (!bindingCount || bindingCount >= singleTapBindingCount) return [tapOptions[0]];
+  return tapOptions;
+}
 
 type Props = { importCorners?: (row: number[]) => void; layerId?: number; sources: { id: number; name: string }[];
   copyDisabled: boolean; copyBindings: (id: number) => void; callRpc: StudioRpcCall | null; unlocked: boolean; onSupported: (supported: boolean) => void;
@@ -78,14 +84,14 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
     try {
       let revision = current.revision;
       if (operation === 2 && pending) {
-        const applied = await callGestureSettings(callRpc, index, 1, revision, draft);
+        const applied = await callGestureSettings(callRpc, index, 1, revision, draft, current.applied);
         if (generation !== session.current) return false;
         setCurrent(applied);
         if (applied.status) throw new Error(`ジェスチャー設定の反映に失敗しました (${applied.status})。`);
         revision = applied.revision;
       }
       const result = await callGestureSettings(callRpc, index, operation, revision,
-        operation === 1 ? draft : undefined);
+        operation === 1 ? draft : undefined, current.applied);
       if (generation !== session.current) return false;
       setCurrent(result);
       if (result.status) throw new Error(`ジェスチャー設定の操作に失敗しました (${result.status})。`);
@@ -159,6 +165,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
   }
 
   const disabledTaps = draft?.disabledTaps;
+  const visibleTapOptions = mouseTapOptions(tipTapBindingCount);
   const swipeTravelMm = draft?.swipeTravelMm;
   const source = sources.find(item => item.id === sourceId) ?? sources[0];
   const virtualCorners = tipTapBindingCount >= cornerTapBindingCount;
@@ -204,7 +211,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
     {disabledTaps !== undefined && <fieldset className="gesture-mode-fields gesture-tap-options" disabled={!unlocked}
       aria-describedby="gesture-tap-scope">
       <legend>タップ（通常マウスモード）</legend>
-      {tapOptions.map(({ bit, label }) => <label key={bit}>
+      {visibleTapOptions.map(({ bit, label }) => <label key={bit}>
         <input type="checkbox" checked={!(disabledTaps & bit)} onChange={event => {
           const enabled = event.currentTarget.checked;
           setError("");
@@ -238,7 +245,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
       aria-label={`${selectedTitle}の設定`}>
       <h3>{selectedTitle}</h3>
       {singleTapSelected && <>
-        <p className="keymap-help">通常マウスでは、None の場合は1本指で左クリック、2本指で右クリックになります。1・2本指はタップ設定で有効にしてください。</p>
+        <p className="keymap-help">通常マウスでは、None の場合は1本指で左クリック、2本指で右クリックになります。</p>
         <WarningMessage>PTP では OS も同じタップを認識し、割り当てたキーと OS 側の操作が両方発動することがあります。</WarningMessage>
       </>}
       {legacyTipTap && <p className="keymap-help">同じパッドで、最初の指を置いたまま2本目をタップするとAが発動します。2本目を置いたまま最初の指を離し、その指でタップするとBが発動します。</p>}
