@@ -44,12 +44,17 @@ test("single taps expose one binding editor and the PTP warning only on supporte
     .finally(() => server.close());
   assert.deepEqual(mouseTapOptions(86).map(option => option.label), ["タップホールド"]);
   assert.deepEqual(mouseTapOptions(0), mouseTapOptions(86));
-  assert.equal(mouseTapOptions(82).length, 3);
+  for (const count of [58, 72, 74, 76, 78, 82]) {
+    assert.deepEqual(mouseTapOptions(count).map(option => option.bit), [1, 2, 4]);
+  }
   const { createElement } = await import("react");
-  const render = (tipTapBindingCount, selected) => renderToStaticMarkup(createElement(Panel, {
+  const render = (gestureBindingCount, selected) => renderToStaticMarkup(createElement(Panel, {
     sources: [], sideMask: 1, showDiagram: true, showExtended: true, showRotation: true,
-    tipTapBindingCount, selected, unsavedBindings: new Set([85]), renderBindingEditor: pos => `binding-${pos}`,
+    gestureBindingCount, selected, unsavedBindings: new Set([85]), renderBindingEditor: pos => `binding-${pos}`,
   }));
+  for (const count of [72, 74]) {
+    assert.doesNotMatch(render(count, null), /TipTap|本指シングルタップ/);
+  }
   assert.doesNotMatch(render(82, 66), /本指シングルタップ/);
   assert.doesNotMatch(render(82, null), /OS 側の操作と競合/);
   assert.match(render(86, null), /OS 側の操作と競合/);

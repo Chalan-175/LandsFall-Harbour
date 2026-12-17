@@ -1152,7 +1152,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
   const showExtendedGestures = gestureSettingsSupported &&
     hasExtendedGestureBindings(gestureLayer?.bindings.length ?? 0);
   const mousePress = behaviorIds.find(id => /^mouse key press$/i.test(behaviorNames[id]));
-  const gestureBindingCount = gestureLayer?.bindings.length ?? 0;
+  const gestureBindingCount = gestureLayer?.bindings.length ?? layersWithGestureBindings[0]?.bindings.length ?? 0;
   const showTipTap = hasExtendedGestureBindings(gestureBindingCount) && gestureBindingCount >= legacyTipTapBindingCount;
   const showRotationGesture = showExtendedGestures &&
     (gestureLayer?.bindings.length === rotationGestureBindingCount || showTipTap);
@@ -1530,7 +1530,7 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
                   callRpc={deviceName && (gestureSettingsAvailable || gestureSettingsSupported) ? connection.current?.call ?? null : null}
                   unlocked={studioUnlocked === true} onSupported={setGestureSettingsSupported} onDirty={setGestureSettingsDirty}
                   layouts={keymap.status === "ready" ? keymap.physicalLayouts : null} sideMask={activationMask}
-                  showDiagram={!!gestureLayer} showExtended={showExtendedGestures} showRotation={showRotationGesture} tipTapBindingCount={showTipTap ? gestureBindingCount : 0} selected={selectedGesture}
+                  showDiagram={!!gestureLayer} showExtended={showExtendedGestures} showRotation={showRotationGesture} gestureBindingCount={gestureBindingCount} selected={selectedGesture}
                   onSelect={position => {
                     if (!gestureLayer) return;
                     setGestureLayerId(gestureLayer.id);
