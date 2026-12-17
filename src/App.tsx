@@ -1,3 +1,4 @@
+import { holdTap, holdTapGroups } from "./holdTap.ts";
 import type { ActivationPolicy, PeripheralConnection } from "./trackpadActivationProtocol";
 import GestureSettingsPanel from "./GestureSettingsPanel";
 import GestureSettingsActions from "./GestureSettingsActions";
@@ -1072,13 +1073,19 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
     const editorBinding = draft?.binding ?? original;
     const layers = keymap.data.layers;
     const isGesture = position >= landsfallPhysicalKeyCount;
-    const choices = behaviorIds.filter(id => behaviorNames[id] !== "Gesture Scroll" ||
-      isGesture || id === editorBinding.behaviorId);
+    const groups = holdTapGroups(behaviorIds, behaviorNames);
+    const current = holdTap(behaviorNames[editorBinding.behaviorId]);
+    const modes = current && groups.get(current.kind);
+    const choices = behaviorIds.filter(id => {
+      const tap = holdTap(behaviorNames[id]);
+      if (tap) return groups.get(tap.kind)?.[0].id === id;
+      return behaviorNames[id] !== "Gesture Scroll" || isGesture || id === editorBinding.behaviorId;
+    });
     return (
       <fieldset className="binding-editor" disabled={editing || keymapBusy || studioUnlocked !== true}>
         <legend>{title}</legend>
         <label>動作
-          <select value={editorBinding.behaviorId} onChange={(event) => void chooseBehavior(Number(event.target.value),
+          <select value={modes?.[0].id ?? editorBinding.behaviorId} onChange={(event) => void chooseBehavior(Number(event.target.value),
             binding => stageBinding(layer.id, position, original, binding))}>
             {!behaviorIds.includes(editorBinding.behaviorId) &&
               <option value={editorBinding.behaviorId}>動作 ID {editorBinding.behaviorId}（詳細不明）</option>}
@@ -1088,6 +1095,14 @@ function Harbour({ settingsRegistry }: { settingsRegistry: ReturnType<typeof cre
             </option>)}
           </select>
         </label>
+        {modes && modes.length > 1 && <label>判定方式
+          <select value={editorBinding.behaviorId} onChange={event =>
+            stageBinding(layer.id, position, original, {
+              ...editorBinding, behaviorId: Number(event.target.value),
+            })}>
+            {modes.map(mode => <option key={mode.id} value={mode.id}>{mode.label}</option>)}
+          </select>
+        </label>}
         <div className="keymap-editor-row">
           <BindingParameters detail={behaviorDetails[editorBinding.behaviorId]} binding={editorBinding}
             layers={layers} onChange={(param, value) => {

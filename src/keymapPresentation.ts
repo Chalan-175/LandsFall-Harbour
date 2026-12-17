@@ -1,3 +1,4 @@
+import { holdTap } from "./holdTap.ts";
 import type { BehaviorParameterValueDescription as Parameter, GetBehaviorDetailsResponse as Detail } from '@zmkfirmware/zmk-studio-ts-client/behaviors';
 
 export const keycodes = new Map<number, string>();
@@ -89,7 +90,7 @@ export function bindingLabel(binding:{behaviorId:number;param1:number;param2:num
  if (compact && /^output selection$/i.test(detail.displayName) && Object.hasOwn(compactOutputs, a)) {
   return compactOutputs[a];
  }
- if(/^(mod|layer)[ -]?tap$/i.test(detail.displayName)) return `● ${b}  ▬ ${a}`;
+ if(holdTap(detail.displayName)) return `● ${b}  ▬ ${a}`;
  const values=[p1.some(p=>!p.nil)?a:'',p2.some(p=>!p.nil)?b:''].filter(Boolean);
  if(/^key[ -]?press$/i.test(detail.displayName)) return values.join(' · ') || detail.displayName;
  if(/^transparent$/i.test(detail.displayName)) return '▽';
