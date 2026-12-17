@@ -1,6 +1,6 @@
 import GestureRegionEditor, { GestureRegionControls } from "./GestureRegionEditor";
 import WarningMessage from "./WarningMessage";
-import { cornerTapBindingCount, cornerTapForSwipe, legacyTipTapBindingCount, tipTapPositions, gestureDirectionName, gestureGroups, gesturePair, gesturePairName, gestureSettingsIndices, isPinchGesture, isRotationGesture, isTipTapGesture } from "./trackpadGestures";
+import { singleTapBindingCount, isSingleTapGesture, cornerTapBindingCount, cornerTapForSwipe, legacyTipTapBindingCount, tipTapPositions, gestureDirectionName, gestureGroups, gesturePair, gesturePairName, gestureSettingsIndices, isPinchGesture, isRotationGesture, isTipTapGesture } from "./trackpadGestures";
 import type { ReactNode } from "react";
 import type { PhysicalLayouts } from "@zmkfirmware/zmk-studio-ts-client/keymap";
 import { useEffect, useRef, useState } from "react";
@@ -14,6 +14,12 @@ import {
 import type { GestureSettings, GestureSnapshot } from "./gestureSettingsProtocol";
 
 import { CORNER_ACTIONS } from "./touchAssist";
+
+export function mouseTapOptions(bindingCount: number) {
+  // While the keymap is loading, avoid briefly exposing obsolete switches.
+  if (!bindingCount || bindingCount >= singleTapBindingCount) return [tapOptions[0]];
+  return tapOptions;
+}
 
 type Props = { importCorners?: (row: number[]) => void; layerId?: number; sources: { id: number; name: string }[];
   copyDisabled: boolean; copyBindings: (id: number) => void; callRpc: StudioRpcCall | null; unlocked: boolean; onSupported: (supported: boolean) => void;
@@ -78,14 +84,14 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
     try {
       let revision = current.revision;
       if (operation === 2 && pending) {
-        const applied = await callGestureSettings(callRpc, index, 1, revision, draft);
+        const applied = await callGestureSettings(callRpc, index, 1, revision, draft, current.applied);
         if (generation !== session.current) return false;
         setCurrent(applied);
         if (applied.status) throw new Error(`ジェスチャー設定の反映に失敗しました (${applied.status})。`);
         revision = applied.revision;
       }
       const result = await callGestureSettings(callRpc, index, operation, revision,
-        operation === 1 ? draft : undefined);
+        operation === 1 ? draft : undefined, current.applied);
       if (generation !== session.current) return false;
       setCurrent(result);
       if (result.status) throw new Error(`ジェスチャー設定の操作に失敗しました (${result.status})。`);
@@ -112,11 +118,18 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
   const steps = mirrored ? gestureSensitivitySteps : legacyGestureSensitivitySteps;
   const rotationSelected = selected !== null && isRotationGesture(selected);
   const tipTapSelected = selected !== null && isTipTapGesture(selected);
+  const singleTapSelected = selected !== null && isSingleTapGesture(selected);
+  const tapWarning = <WarningMessage>
+    PTP では、1〜4本指のシングルタップが OS 側の操作と競合することがあります。
+    たとえば、1本指のタップで割り当てたキーと OS の左クリックが同時に発動する場合があります。
+    OS 側の操作だけを使う場合は、該当するタップを None にしてください。
+  </WarningMessage>;
+  const tapOnly = tipTapSelected || singleTapSelected;
   const legacyTipTap = tipTapSelected && tipTapBindingCount === legacyTipTapBindingCount;
-  const targets = selected !== null && !tipTapSelected ? gestureSettingsIndices(selected) : null;
+  const targets = selected !== null && !tapOnly ? gestureSettingsIndices(selected) : null;
   const pair = selected === null ? [] : gesturePair(selected);
   const directions = pair.map(position => ({
-    position, label: legacyTipTap ? (position === pair[0] ? "A" : "B") : gestureDirectionName(position, mirrored), slot: tipTapSelected ? -1 : gestureSettingsIndices(position).mode,
+    position, label: legacyTipTap ? (position === pair[0] ? "A" : "B") : gestureDirectionName(position, mirrored), slot: tapOnly ? -1 : gestureSettingsIndices(position).mode,
   }));
   const fingers = gestureGroups.find(group => group.gestures.some(gesture => gesture.position === selected))?.fingers;
   const threeFingerAction = fingers === 3 ? draft?.threeFingerAction : undefined;
@@ -126,7 +139,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
   const modeForSlot = (slot: number) => rotationSelected
     ? draft?.rotation?.modes[slot - gestureModeLabels.length] ?? 0
     : draft?.modes?.[slot] ?? (draft?.continuous ? 2 : draft?.single ? 1 : 0);
-  const showSensitivity = !tipTapSelected && directions.some(({ slot }) => modeForSlot(slot) === 2);
+  const showSensitivity = !tapOnly && directions.some(({ slot }) => modeForSlot(slot) === 2);
   const sensitivity = rotationSelected ? draft?.rotation?.sensitivity ?? 100 :
     draft && targets ? draft.sensitivity[targets.sensitivity] : 100;
   const canSelect = (sideMask ?? 0) !== 0;
@@ -157,9 +170,10 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
   }
 
   const disabledTaps = draft?.disabledTaps;
+  const visibleTapOptions = mouseTapOptions(tipTapBindingCount);
   const swipeTravelMm = draft?.swipeTravelMm;
   const source = sources.find(item => item.id === sourceId) ?? sources[0];
-  const virtualCorners = tipTapBindingCount === cornerTapBindingCount;
+  const virtualCorners = tipTapBindingCount >= cornerTapBindingCount;
   const tapPosition = virtualCorners && selected !== null ? cornerTapForSwipe(selected) : undefined;
   const actions = layerId === undefined ? undefined : draft?.cornerActions?.[layerId];
   function updateCorners(row: number[]) {
@@ -202,7 +216,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
     {disabledTaps !== undefined && <fieldset className="gesture-mode-fields gesture-tap-options" disabled={!unlocked}
       aria-describedby="gesture-tap-scope">
       <legend>タップ（通常マウスモード）</legend>
-      {tapOptions.map(({ bit, label }) => <label key={bit}>
+      {visibleTapOptions.map(({ bit, label }) => <label key={bit}>
         <input type="checkbox" checked={!(disabledTaps & bit)} onChange={event => {
           const enabled = event.currentTarget.checked;
           setError("");
@@ -212,7 +226,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
         }} />
         {label}
       </label>)}
-      <p id="gesture-tap-scope" className="keymap-help">全レイヤー・全接続先に適用します。Windows の PTP では Windows 側で設定します。</p>
+      <p id="gesture-tap-scope" className="keymap-help">全レイヤー・全接続先に適用します。PTP にはこのチェック設定は適用されません。</p>
     </fieldset>}
     {swipeTravelMm !== undefined && <fieldset className="gesture-mode-fields gesture-swipe-travel" disabled={!unlocked}>
       <label>スワイプの発動距離
@@ -228,6 +242,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
         3本指・4本指の上下左右で共通です。全レイヤー・全接続先に適用します。
       </p>
     </fieldset>}
+    {showDiagram && canSelect && tipTapBindingCount === singleTapBindingCount && !singleTapSelected && tapWarning}
     <div className="gesture-editor-layout">
     {showDiagram && <GestureRegionEditor cutout={!!draft?.cornerActions} layouts={layouts} sideMask={sideMask} values={draft?.regions} disabled={!unlocked}
       showExtended={showExtended} showRotation={showRotation && !!draft?.rotation} tipTapBindingCount={tipTapBindingCount} threeFingerDrag={draft?.threeFingerAction === "drag"} mirrored={mirrored} selected={selected} onSelect={onSelect}
@@ -235,6 +250,10 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
     {showDiagram && canSelect && selected !== null && <section className="gesture-selected-settings"
       aria-label={`${selectedTitle}の設定`}>
       <h3>{selectedTitle}</h3>
+      {singleTapSelected && <>
+        <p className="keymap-help">通常マウスでは、None の場合は1本指で左クリック、2本指で右クリックになります。</p>
+        {tapWarning}
+      </>}
       {legacyTipTap && <p className="keymap-help">同じパッドで、最初の指を置いたまま2本目をタップするとAが発動します。2本目を置いたまま最初の指を離し、その指でタップするとBが発動します。</p>}
       {tipTapSelected && !legacyTipTap && <p className="keymap-help">
         {pair[0] === tipTapPositions[0][0]
@@ -284,7 +303,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
       {fingers && showSwipeBindings && <p className="keymap-help">
         WindowsでPTPとして使用するときは、同じ指の本数の上下左右をすべてNoneにすると、Windows標準のジェスチャーを使えます。
       </p>}
-      {showExtended && !fingers && !isPinchGesture(selected) && !rotationSelected && !tipTapSelected && <p className="keymap-help">
+      {showExtended && !fingers && !isPinchGesture(selected) && !rotationSelected && !tapOnly && <p className="keymap-help">
         WindowsでPTPとして使用するときは、Noneに設定するとWindowsが接触を処理します。
         辺では両方向をNoneに設定してください。角の判定領域が重なる場合は角の設定も適用されます。
       </p>}

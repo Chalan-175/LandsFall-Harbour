@@ -225,8 +225,9 @@ export function decodeGestureSettings(bytes: Uint8Array): GestureSnapshot {
 }
 
 export async function callGestureSettings(
-  call: StudioRpcCall, index: number, operation: number, revision = 0, settings?: GestureSettings,
-) {
+  call: StudioRpcCall, index: number, operation: number, revision = 0, settings?: GestureSettings, applied?: GestureSettings,
+): Promise<GestureSnapshot> {
+  const maxPayload = 128;
   const request = protobuf.Writer.create().uint32(8).uint32(operation).uint32(16).uint32(revision);
   if (settings) {
     request.uint32(26).bytes(encodeSettings(settings));
@@ -242,13 +243,28 @@ export async function callGestureSettings(
     if (settings.tipTapHold !== undefined) {
       request.uint32(64).uint32(settings.tipTapHold + 1);
     }
-    if (settings.cornerActions) request.uint32(90).bytes(encodeCorners(settings.cornerActions));
+    // Studio accepts 128 bytes. Omitted optional fields retain their applied values.
+    if (settings.cornerActions && JSON.stringify(settings.cornerActions) !== JSON.stringify(applied?.cornerActions)) {
+      request.uint32(90).bytes(encodeCorners(settings.cornerActions));
+    }
     if (settings.swipeTravelMm !== undefined) {
       request.uint32(80).uint32(settings.swipeTravelMm);
     }
     if (settings.rotation) {
       request.uint32(58).bytes(Uint8Array.of(settings.rotation.sensitivity, ...settings.rotation.modes));
     }
+  }
+  if (request.len > maxPayload) {
+    if (operation !== 1 || !settings?.cornerActions || encodeSettings(settings).length !== 42) {
+      throw new Error("ジェスチャー設定が送信上限の128バイトを超えています。");
+    }
+    // A legacy layer copy can change both corners and other options. Apply the
+    // corners with the mandatory shared settings, then use the returned revision.
+    const shared = { ...settings, dragReleaseMs: undefined, threeFingerAction: undefined,
+      disabledTaps: undefined, tipTapHold: undefined, swipeTravelMm: undefined, rotation: undefined };
+    const first = await callGestureSettings(call, index, 1, revision, shared);
+    if (first.status) return first;
+    return callGestureSettings(call, index, 1, first.revision, { ...settings, cornerActions: undefined });
   }
   const response = await call({ custom: { call: { subsystemIndex: index, payload: request.finish() } } },
     6000, "ジェスチャー設定");
