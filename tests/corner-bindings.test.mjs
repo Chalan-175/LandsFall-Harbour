@@ -51,10 +51,13 @@ test("single taps expose one binding editor and the PTP warning only on supporte
     tipTapBindingCount, selected, unsavedBindings: new Set([85]), renderBindingEditor: pos => `binding-${pos}`,
   }));
   assert.doesNotMatch(render(82, 66), /本指シングルタップ/);
+  assert.doesNotMatch(render(82, null), /OS 側の操作と競合/);
+  assert.match(render(86, null), /OS 側の操作と競合/);
   assert.match(render(86, 66), /binding-78/);
   for (let pos = 82; pos <= 85; pos++) {
     const html = render(86, pos);
-    assert.match(html, /PTP では OS も同じタップ/);
+    assert.equal(html.match(/OS 側の操作と競合/g)?.length, 1);
+    assert.match(html, /該当するタップを None/);
     assert.deepEqual(html.match(/binding-\d+/g), [`binding-${pos}`]);
     assert.match(html, /4本指シングルタップ/);
   }

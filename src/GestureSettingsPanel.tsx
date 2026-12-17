@@ -119,6 +119,11 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
   const rotationSelected = selected !== null && isRotationGesture(selected);
   const tipTapSelected = selected !== null && isTipTapGesture(selected);
   const singleTapSelected = selected !== null && isSingleTapGesture(selected);
+  const tapWarning = <WarningMessage>
+    PTP では、1〜4本指のシングルタップが OS 側の操作と競合することがあります。
+    たとえば、1本指のタップで割り当てたキーと OS の左クリックが同時に発動する場合があります。
+    OS 側の操作だけを使う場合は、該当するタップを None にしてください。
+  </WarningMessage>;
   const tapOnly = tipTapSelected || singleTapSelected;
   const legacyTipTap = tipTapSelected && tipTapBindingCount === legacyTipTapBindingCount;
   const targets = selected !== null && !tapOnly ? gestureSettingsIndices(selected) : null;
@@ -237,6 +242,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
         3本指・4本指の上下左右で共通です。全レイヤー・全接続先に適用します。
       </p>
     </fieldset>}
+    {showDiagram && canSelect && tipTapBindingCount === singleTapBindingCount && !singleTapSelected && tapWarning}
     <div className="gesture-editor-layout">
     {showDiagram && <GestureRegionEditor cutout={!!draft?.cornerActions} layouts={layouts} sideMask={sideMask} values={draft?.regions} disabled={!unlocked}
       showExtended={showExtended} showRotation={showRotation && !!draft?.rotation} tipTapBindingCount={tipTapBindingCount} threeFingerDrag={draft?.threeFingerAction === "drag"} mirrored={mirrored} selected={selected} onSelect={onSelect}
@@ -246,7 +252,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
       <h3>{selectedTitle}</h3>
       {singleTapSelected && <>
         <p className="keymap-help">通常マウスでは、None の場合は1本指で左クリック、2本指で右クリックになります。</p>
-        <WarningMessage>PTP では OS も同じタップを認識し、割り当てたキーと OS 側の操作が両方発動することがあります。</WarningMessage>
+        {tapWarning}
       </>}
       {legacyTipTap && <p className="keymap-help">同じパッドで、最初の指を置いたまま2本目をタップするとAが発動します。2本目を置いたまま最初の指を離し、その指でタップするとBが発動します。</p>}
       {tipTapSelected && !legacyTipTap && <p className="keymap-help">
