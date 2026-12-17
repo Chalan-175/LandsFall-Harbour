@@ -20,7 +20,7 @@ type Key = PhysicalLayouts["layouts"][number]["keys"][number];
 type DiagramProps = {
   cutout?: boolean;
   layouts: PhysicalLayouts | null; sideMask: number | null; values?: number[]; disabled: boolean; showExtended: boolean;
-  showRotation: boolean; tipTapBindingCount: number; mirrored: boolean; threeFingerDrag: boolean; selected: number | null; onSelect: (position: number) => void;
+  showRotation: boolean; gestureBindingCount: number; mirrored: boolean; threeFingerDrag: boolean; selected: number | null; onSelect: (position: number) => void;
   onChange: (values: number[]) => void; unsaved: ReadonlySet<number>; selectionDisabled: boolean;
 };
 
@@ -163,7 +163,7 @@ export default function GestureRegionEditor({ layouts, sideMask, ...props }: Dia
           })}
       </div>
     </>}
-    {props.tipTapBindingCount === singleTapBindingCount && <div className="gesture-region-list">
+    {props.gestureBindingCount === singleTapBindingCount && <div className="gesture-region-list">
       {singleTapPositions.map(position =>
         <button key={position} type="button"
           className={`gesture-cell${props.unsaved.has(position) ? " unsaved" : ""}`}
@@ -172,12 +172,12 @@ export default function GestureRegionEditor({ layouts, sideMask, ...props }: Dia
           {gesturePairName(position, props.mirrored)}
         </button>)}
     </div>}
-    {tipTapPositions.filter(([position]) => position < props.tipTapBindingCount).map(pair =>
+    {tipTapPositions.filter(([position]) => position < props.gestureBindingCount).map(pair =>
       <button key={pair[0]} type="button"
         className={`gesture-cell${pair.some(position => props.unsaved.has(position)) ? " unsaved" : ""}`}
         aria-pressed={pair.some(position => position === props.selected)}
         disabled={props.selectionDisabled} onClick={() => props.onSelect(pair[0])}>
-        {props.tipTapBindingCount >= directionalTipTapBindingCount ? gesturePairName(pair[0], props.mirrored) : "TipTap"}
+        {props.gestureBindingCount >= directionalTipTapBindingCount ? gesturePairName(pair[0], props.mirrored) : "TipTap"}
       </button>)}
   </section>;
 }

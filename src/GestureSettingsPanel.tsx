@@ -24,12 +24,12 @@ export function mouseTapOptions(bindingCount: number) {
 type Props = { importCorners?: (row: number[]) => void; layerId?: number; sources: { id: number; name: string }[];
   copyDisabled: boolean; copyBindings: (id: number) => void; callRpc: StudioRpcCall | null; unlocked: boolean; onSupported: (supported: boolean) => void;
   onDirty: (dirty: boolean) => void; layouts: PhysicalLayouts | null; sideMask: number | null;
-  showDiagram: boolean; showExtended: boolean; showRotation: boolean; tipTapBindingCount: number; selected: number | null;
+  showDiagram: boolean; showExtended: boolean; showRotation: boolean; gestureBindingCount: number; selected: number | null;
   onSelect: (position: number) => void; renderBindingEditor: (position: number, heading: string) => ReactNode;
   canHoldTipTap: (position: number) => boolean; selectionDisabled: boolean; unsavedBindings: ReadonlySet<number> };
 
 export default function GestureSettingsPanel({ importCorners, layerId, sources, copyDisabled, copyBindings, callRpc, unlocked, onSupported, onDirty, layouts, sideMask,
-  showDiagram, showExtended, showRotation, tipTapBindingCount, selected, onSelect, renderBindingEditor, canHoldTipTap, selectionDisabled, unsavedBindings }: Props) {
+  showDiagram, showExtended, showRotation, gestureBindingCount, selected, onSelect, renderBindingEditor, canHoldTipTap, selectionDisabled, unsavedBindings }: Props) {
   const [sourceId, setSourceId] = useState<number | null>(null);
   const [index, setIndex] = useState<number | null>(null);
   const [current, setCurrent] = useState<GestureSnapshot | null>(null);
@@ -125,7 +125,7 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
     OS 側の操作だけを使う場合は、該当するタップを None にしてください。
   </WarningMessage>;
   const tapOnly = tipTapSelected || singleTapSelected;
-  const legacyTipTap = tipTapSelected && tipTapBindingCount === legacyTipTapBindingCount;
+  const legacyTipTap = tipTapSelected && gestureBindingCount === legacyTipTapBindingCount;
   const targets = selected !== null && !tapOnly ? gestureSettingsIndices(selected) : null;
   const pair = selected === null ? [] : gesturePair(selected);
   const directions = pair.map(position => ({
@@ -170,10 +170,10 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
   }
 
   const disabledTaps = draft?.disabledTaps;
-  const visibleTapOptions = mouseTapOptions(tipTapBindingCount);
+  const visibleTapOptions = mouseTapOptions(gestureBindingCount);
   const swipeTravelMm = draft?.swipeTravelMm;
   const source = sources.find(item => item.id === sourceId) ?? sources[0];
-  const virtualCorners = tipTapBindingCount >= cornerTapBindingCount;
+  const virtualCorners = gestureBindingCount >= cornerTapBindingCount;
   const tapPosition = virtualCorners && selected !== null ? cornerTapForSwipe(selected) : undefined;
   const actions = layerId === undefined ? undefined : draft?.cornerActions?.[layerId];
   function updateCorners(row: number[]) {
@@ -242,10 +242,10 @@ export default function GestureSettingsPanel({ importCorners, layerId, sources, 
         3本指・4本指の上下左右で共通です。全レイヤー・全接続先に適用します。
       </p>
     </fieldset>}
-    {showDiagram && canSelect && tipTapBindingCount === singleTapBindingCount && !singleTapSelected && tapWarning}
+    {showDiagram && canSelect && gestureBindingCount === singleTapBindingCount && !singleTapSelected && tapWarning}
     <div className="gesture-editor-layout">
     {showDiagram && <GestureRegionEditor cutout={!!draft?.cornerActions} layouts={layouts} sideMask={sideMask} values={draft?.regions} disabled={!unlocked}
-      showExtended={showExtended} showRotation={showRotation && !!draft?.rotation} tipTapBindingCount={tipTapBindingCount} threeFingerDrag={draft?.threeFingerAction === "drag"} mirrored={mirrored} selected={selected} onSelect={onSelect}
+      showExtended={showExtended} showRotation={showRotation && !!draft?.rotation} gestureBindingCount={gestureBindingCount} threeFingerDrag={draft?.threeFingerAction === "drag"} mirrored={mirrored} selected={selected} onSelect={onSelect}
       onChange={setRegions} unsaved={unsavedBindings} selectionDisabled={selectionDisabled} />}
     {showDiagram && canSelect && selected !== null && <section className="gesture-selected-settings"
       aria-label={`${selectedTitle}の設定`}>
