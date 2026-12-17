@@ -1,3 +1,4 @@
+import { holdTap } from "./holdTap.ts";
 import { useId } from "react";
 import type { GetBehaviorDetailsResponse as Detail } from "@zmkfirmware/zmk-studio-ts-client/behaviors";
 import { keycodes, modifiers, parameters, parameterLabel } from "./keymapPresentation";
@@ -32,7 +33,7 @@ function ModifierDisclosure({ choices, value, single = false, onChange }: {
 }
 
 export default function BindingParameters({ detail, binding, layers, onChange }: Props) {
-  const tap = /^(mod|layer)[ -]?tap$/i.test(detail?.displayName ?? "");
+  const tap = holdTap(detail?.displayName ?? "");
   const gestureScroll = /^gesture scroll$/i.test(detail?.displayName ?? "");
   const order = tap || gestureScroll ? ["param2", "param1"] as const : ["param1", "param2"] as const;
 
